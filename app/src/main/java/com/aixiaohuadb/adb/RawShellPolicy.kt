@@ -26,7 +26,12 @@ object RawShellPolicy {
         "mkfs", "mkfs.ext4", "mkfs.vfat", "fastboot", "recovery", "format",
         "destroy", "master_clear", "--wipe_data",
     )
-    private val PM_DANGEROUS = setOf("uninstall", "clear", "reset-permissions", "disable", "enable")
+    // 系统配置类命令：可改全局设置、关网络/蓝牙、撤权限、禁组件，超出"宏执行器"职责，一律拒绝。
+    private val SYSTEM_CONFIG_VERBS = setOf("settings", "svc", "cmd")
+    private val PM_DANGEROUS = setOf(
+        "uninstall", "clear", "reset-permissions", "disable", "enable",
+        "grant", "revoke", "disable-user", "suspend", "unsuspend", "wipe",
+    )
     private val REDIRECT_DANGEROUS = setOf("/proc/sysrq-trigger")
     private val REDIRECT_PREFIXES = listOf("/dev/block/", "/sys/kernel", "/sys/class", "/system/", "/data/")
 
@@ -129,6 +134,7 @@ object RawShellPolicy {
             }
         ) return "递归删除根目录（粘连写法）"
         if (verb in DANGEROUS_VERBS) return "危险命令：$verb"
+        if (verb in SYSTEM_CONFIG_VERBS) return "系统配置命令超出宏执行范围：$verb"
         if (verb == "dd" && words.any { it.startsWith("if=") }) return "dd 原始写设备"
         if (verb == "pm" && words.getOrNull(1) in PM_DANGEROUS) return "pm ${words[1]} 不可逆"
         if (words.any {

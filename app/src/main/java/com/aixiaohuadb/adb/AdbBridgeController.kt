@@ -1,6 +1,7 @@
 package com.aixiaohuadb.adb
 
 import android.content.Context
+import com.aixiaohuadb.monitor.Diagnostics
 import com.aixiaohuadb.service.ControlMode
 import com.aixiaohuadb.service.OverlayStore
 import kotlinx.coroutines.CoroutineDispatcher
@@ -146,11 +147,21 @@ class AdbBridgeController(
      * 因此末尾必须返回真实 [isActive]，不能无条件 true。
      */
     fun restoreAfterProcessDeath(): Boolean = lifecycleLock.withLock {
-        if (modeProvider() != ControlMode.ADB) return@withLock false
-        if (!AdbEndpointStore.desired() || AdbEndpointStore.load() == null) return@withLock false
+        if (modeProvider() != ControlMode.ADB) {
+            Diagnostics.record("adb", "restore_rejected", "mode=${modeProvider()}")
+            return@withLock false
+        }
+        if (!AdbEndpointStore.desired() || AdbEndpointStore.load() == null) {
+            Diagnostics.record("adb", "restore_rejected", "no_desired_or_endpoint")
+            return@withLock false
+        }
         if (isActive()) return@withLock true
-        start()
-        isActive()
+        val ok = run {
+            start()
+            isActive()
+        }
+        Diagnostics.record("adb", if (ok) "restore_ok" else "restore_failed")
+        ok
     }
 
     /** FGS 真正 startForeground 成功后由 Service 回调；只确认，不清空其它状态 */
@@ -181,6 +192,7 @@ class AdbBridgeController(
                 runCatching { ctx.stopService(android.content.Intent(ctx, AdbBridgeService::class.java)) }
             }
             client.cancelAll("ADB 前台服务启动失败")
+            Diagnostics.record("adb", "fgs_start_failed", message.take(80))
             _state.value = AdbBridgeState(phase = AdbBridgePhase.ERROR, message = message)
         }
     }
@@ -204,6 +216,7 @@ class AdbBridgeController(
             client.cancelAll("ADB 模式已退出")
             client.disconnect()
             heartbeatFailures = 0
+            Diagnostics.record("adb", "stopped", "user_exit")
             _state.value = AdbBridgeState(phase = AdbBridgePhase.OFF)
         }
     }

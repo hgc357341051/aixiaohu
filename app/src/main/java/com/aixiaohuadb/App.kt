@@ -3,6 +3,7 @@ package com.aixiaohuadb
 import android.app.Application
 import com.aixiaohuadb.adb.AdbEndpointStore
 import com.aixiaohuadb.di.AppContainer
+import com.aixiaohuadb.monitor.Diagnostics
 import com.aixiaohuadb.service.KeepAliveManager
 import com.aixiaohuadb.service.OverlayStore
 
@@ -12,6 +13,8 @@ class App : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        Diagnostics.init(this)
+        Diagnostics.record("app", "cold_start")
         // 先初始化 ADB 端点存储：AdbClient 构造时即可从持久化端点恢复
         AdbEndpointStore.init(this)
         container = AppContainer(this)

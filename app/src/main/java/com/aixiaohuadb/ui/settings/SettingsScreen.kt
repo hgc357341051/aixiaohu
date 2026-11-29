@@ -213,6 +213,25 @@ fun SettingsScreen(
                 QuietButton(text = "调试页（dev）", onClick = onDebug)
             }
             Spacer(Modifier.height(Spacing.sm))
+            SubLabel("诊断日志", "仅含状态转换与失败原因，不含音频/坐标/设备信息；导出后可自行查看或分享。")
+            QuietButton(
+                text = "导出诊断日志",
+                onClick = {
+                    val text = com.aixiaohuadb.monitor.Diagnostics.exportText()
+                    val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(android.content.Intent.EXTRA_TEXT, text)
+                        putExtra(android.content.Intent.EXTRA_SUBJECT, "voice-control 诊断日志")
+                    }
+                    runCatching {
+                        context.startActivity(
+                            android.content.Intent.createChooser(intent, "导出诊断日志")
+                                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+                        )
+                    }
+                },
+            )
+            Spacer(Modifier.height(Spacing.sm))
             PillChip("voice-control v0.1.0 · ${vm.modelVersion}")
         }
         if (pendingVoice) {

@@ -121,6 +121,8 @@ class AdbBridgeService : Service() {
         scope?.launch {
             while (isActive) {
                 controller.heartbeatTick(sid)
+                // 通知文案跟随真实 phase，重连/异常时用户看得到，杜绝"已断开却显示保持中"
+                refreshNotification()
                 delay(controller.heartbeatIntervalMs())
             }
         }
@@ -147,13 +149,31 @@ class AdbBridgeService : Service() {
         )
     }
 
+    /** 通知文案严格反映 controller 真实状态，不再用静态"长连接保持中"误导用户 */
+    private fun refreshNotification() {
+        if (!foregroundStarted) return
+        runCatching {
+            getSystemService(NotificationManager::class.java)?.notify(NOTIFICATION_ID, buildNotification())
+        }
+    }
+
     private fun buildNotification(): Notification {
         val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), flags)
+        val state = controller.state.value
+        val (title, text) = when (state.phase) {
+            AdbBridgePhase.CONNECTED -> "ADB 已连接" to "长连接正常 · 可随时下发命令"
+            AdbBridgePhase.CONNECTING -> "ADB 连接中" to "正在建立连接，请稍候"
+            AdbBridgePhase.RECONNECTING -> "ADB 重连中" to
+                "链路中断，正在第 ${state.retryCount} 次重连"
+            AdbBridgePhase.ERROR -> "ADB 连接异常" to
+                (state.message ?: "请打开 ADB 页检查连接")
+            AdbBridgePhase.OFF -> "ADB 命令模式" to "未连接 · 点击打开 ADB 页"
+        }
         return Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_overlay_controller_silhouette)
-            .setContentTitle("ADB 命令模式")
-            .setContentText("长连接保持中 · 可随时下发命令")
+            .setContentTitle(title)
+            .setContentText(text)
             .setContentIntent(open)
             .setOngoing(true)
             .build()

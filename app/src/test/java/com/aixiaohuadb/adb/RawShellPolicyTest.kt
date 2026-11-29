@@ -25,6 +25,26 @@ class RawShellPolicyTest {
     }
 
     @Test
+    fun `系统配置类命令一律拒绝`() {
+        val systemConfig = listOf(
+            "settings put global airplane_mode_on 1",
+            "svc wifi disable",
+            "svc data disable",
+            "cmd package install-existing com.foo",
+            "cmd appops set com.foo RUN_IN_BACKGROUND ignore",
+            "pm grant com.foo android.permission.CAMERA",
+            "pm revoke com.foo android.permission.CAMERA",
+            "pm disable-user com.foo",
+            "pm suspend com.foo",
+            "pm wipe com.foo",
+        )
+        systemConfig.forEach { command ->
+            val verdict = RawShellPolicy.decide(RawShellRequest(command, CommandSource.USER_CONSOLE))
+            assertEquals(command, RawShellPolicy.Decision.DENY, verdict.decision)
+        }
+    }
+
+    @Test
     fun `普通 shell 允许但用户来源必须确认`() {
         val verdict = RawShellPolicy.decide(RawShellRequest("input keyevent 3", CommandSource.USER_CONSOLE))
         assertEquals(RawShellPolicy.Decision.ALLOW_WITH_CONFIRM, verdict.decision)
