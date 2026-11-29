@@ -16,7 +16,7 @@ import com.aixiaohuadb.machine.FeedbackType
 import com.aixiaohuadb.machine.SideEffect
 import com.aixiaohuadb.machine.VoiceEvent
 import com.aixiaohuadb.machine.VoiceState
-import com.aixiaohuadb.service.OverlayControlService
+import com.aixiaohuadb.service.KeepAliveManager
 import com.aixiaohuadb.voice.VoiceLifecycleState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -143,7 +143,8 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
 
     fun startServices(context: Context) {
         // 语音通知由 VoiceLifecycleController.enable() 按需拉起，这里只启动悬浮控制服务。
-        OverlayControlService.start(context.applicationContext)
+        // 统一走保活管理器：已运行不重复拉起，用户关闭总开关后不会复活。
+        KeepAliveManager.sync()
     }
 
     fun dismissToast() = _ui.update { it.copy(toast = null) }

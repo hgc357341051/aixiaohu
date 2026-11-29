@@ -11,14 +11,17 @@ import android.os.Build
 import android.os.IBinder
 import com.aixiaohuadb.App
 import com.aixiaohuadb.R
+import com.aixiaohuadb.service.OverlayStore
 import com.aixiaohuadb.ui.MainActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** ADB 长连接前台宿主：只负责进程存活与 5s 心跳，命令全部走 AdbClient 队列 */
 class AdbBridgeService : Service() {
@@ -43,25 +46,59 @@ class AdbBridgeService : Service() {
     private var foregroundStarted = false
     private val controller get() = (application as App).container.adbBridgeController
 
+    /** onCreate/onStartCommand 的恢复判定协程；onDestroy 统一取消，避免 STICKY 重建竞态 */
+    private var restoreScope: CoroutineScope? = null
+
     override fun onCreate() {
         super.onCreate()
-        // stop 后残留的 start 请求或系统复活一律不得重新点亮前台通知/心跳。
-        // Service 没有 intent 属性，session 级守卫放到 onStartCommand。
-        if (!controller.isActive()) {
-            stopSelf()
-            return
-        }
         createChannel()
+        // 不再在 onCreate 同步判定：OverlayStore 模式为异步 DataStore 恢复，
+        // 此刻读取会得到默认 ACCESSIBILITY，误拒合法的 ADB 恢复。判定统一移到 onStartCommand 的协程。
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val sid = intent?.getIntExtra(AdbStartActivity.EXTRA_SESSION_ID, -1) ?: -1
-        if (sid < 0 || !controller.isActive(sid)) {
-            stopSelf()
-            return START_NOT_STICKY
+        val explicitSid = intent?.getIntExtra(AdbStartActivity.EXTRA_SESSION_ID, -1) ?: -1
+        restoreScope?.cancel()
+        val restoreJob = SupervisorJob()
+        val current = CoroutineScope(Dispatchers.Main + restoreJob)
+        restoreScope = current
+        current.launch {
+            // 冷启动/STICKY 重建：等待 OverlayStore 恢复真实模式后再判定，避免默认 ACCESSIBILITY 误拒。
+            // 该 flow 在读取成功/失败后都会置 true（见 OverlayStore.init finally），不会永久挂起。
+            withContext(Dispatchers.IO) { OverlayStore.initialized.first { it } }
+            val sid: Int
+            if (explicitSid >= 0) {
+                // 可见 trampoline 带来的显式启动：仍按 session 严格校验，拒绝 stop 后的过期回调
+                if (!controller.isActive(explicitSid)) {
+                    stopSelfSafely()
+                    return@launch
+                }
+                sid = explicitSid
+            } else {
+                // STICKY 重建的 intent 为 null：只在 ADB 模式 + 用户仍希望保活 + 有端点时恢复
+                if (!controller.restoreAfterProcessDeath()) {
+                    stopSelfSafely()
+                    return@launch
+                }
+                sid = controller.activeSessionId()
+            }
+            if (sid < 0 || !controller.isActive(sid)) {
+                stopSelfSafely()
+                return@launch
+            }
+            if (sessionId != sid || !foregroundStarted) startSession(sid)
         }
-        if (sessionId != sid || !foregroundStarted) startSession(sid)
-        return START_NOT_STICKY
+        // 显式 stop() 由 controller 断开连接并停服务；系统回收后允许 STICKY 重建。
+        return START_STICKY
+    }
+
+    /**
+     * 从恢复判定协程回调 stopSelf：判定失败（过期 session / 非 ADB 模式 / 无端点）时停止服务。
+     * 过期协程在 await 期间若已被 stop→onDestroy 取消，cancellable 的 first{it} 会直接中止，
+     * 不会走到这里；因此这里无条件 stop 是安全的，不构成对新 session 的误杀。
+     */
+    private fun stopSelfSafely() {
+        stopSelf()
     }
 
     /** FGS 在 onStartCommand 阶段启动，满足 5s 约束；只有真正 startForeground 成功才回调确认 */
@@ -92,6 +129,8 @@ class AdbBridgeService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        restoreScope?.cancel()
+        restoreScope = null
         scope?.cancel()
         scope = null
         foregroundStarted = false

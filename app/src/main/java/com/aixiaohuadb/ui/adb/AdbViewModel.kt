@@ -11,6 +11,7 @@ import com.aixiaohuadb.adb.AdbAuditLog
 import com.aixiaohuadb.adb.AdbBridgeState
 import com.aixiaohuadb.adb.AdbClient
 import com.aixiaohuadb.adb.AdbNetwork
+import com.aixiaohuadb.adb.AdbPhase
 import com.aixiaohuadb.adb.AdbStatus
 import com.aixiaohuadb.adb.CommandResult
 import com.aixiaohuadb.adb.CommandSource
@@ -62,12 +63,14 @@ class AdbViewModel(
     init {
         viewModelScope.launch {
             client.status.collect { status ->
-                _ui.update {
-                    it.copy(
+                _ui.update { cur ->
+                    cur.copy(
                         status = status,
                         // 地址留给用户可改，但保留检测出来的局域网 IP 作为默认基线
-                        pairHost = it.pairHost.ifBlank { detectedHost },
-                        connectHost = it.connectHost.ifBlank { detectedHost },
+                        pairHost = cur.pairHost.ifBlank { detectedHost },
+                        connectHost = cur.connectHost.ifBlank { detectedHost },
+                        // 链路真正连通时清掉"已断开"等旧 prompt，避免状态与提示自相矛盾
+                        message = if (status.phase == AdbPhase.CONNECTED) null else cur.message,
                     )
                 }
             }
@@ -141,8 +144,12 @@ class AdbViewModel(
     }
 
     fun disconnect() {
-        client.disconnect()
-        _ui.update { it.copy(message = "已断开连接", probeResult = null) }
+        // 断开 = 退出 ADB 模式：必须走 controller.stop() 一次性撤销 desired、
+        // session++、cancelAll、断链、停 FGS。仅调 client.disconnect() 不改 controller.phase，
+        // 心跳守卫仍认为 CONNECTED，两次探活失败后会用内存端点自动连回（约 10s 必现）。
+        container.adbBridgeController.stop()
+        client.forgetPersistedEndpoint()
+        _ui.update { it.copy(message = "已断开连接，已退出 ADB 模式", probeResult = null) }
     }
 
     fun probe() = viewModelScope.launch {

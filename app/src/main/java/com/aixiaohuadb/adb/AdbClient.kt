@@ -91,6 +91,9 @@ class AdbClient(
                 keyFile.writeBytes(key)
             }
         }
+        // 进程被系统回收后内存端点为空：从持久化端点恢复。
+        // 这里保存的是最近一次“连接成功”的地址（不是无线调试配对端口）。
+        if (pairedEndpoint == null) pairedEndpoint = AdbEndpointStore.load()
         val env = snapshotEnvironment()
         _status.value = AdbStatus(
             phase = if (env.supportsWirelessPairing) AdbPhase.DISCONNECTED else AdbPhase.UNSUPPORTED,
@@ -180,6 +183,9 @@ class AdbClient(
                     displaced = kadb
                     kadb = created
                     connectedEndpoint = AdbEndpoint(host, port)
+                    // 连接端口才可用于重连：覆盖 pair() 写入的配对端口（两者不同）。
+                    pairedEndpoint = AdbEndpoint(host, port)
+                    AdbEndpointStore.saveConnected(host, port)
                     publish(AdbPhase.CONNECTED, "已连接，shell 可用", host, port)
                     installed = true
                 }
@@ -427,13 +433,24 @@ class AdbClient(
         return result
     }
 
-    /** 复用例外保存的 pairedEndpoint + 持久证书重连 */
+    /**
+     * 重连使用最近一次“连接成功”的端点，而不是无线调试的配对端点（配对端口只用于 one-time 授权）。
+     * 进程重建后内存端点为空时回退到 SharedPreferences。
+     */
     override suspend fun reconnect(): Result<Unit> {
-        val endpoint = pairedEndpoint ?: return Result.failure(IllegalStateException("尚无已配对端点"))
+        val endpoint = pairedEndpoint ?: AdbEndpointStore.load()
+            ?: return Result.failure(IllegalStateException("尚无已连接端点，请先在 ADB 页连接"))
         return connect(endpoint.host, endpoint.port)
     }
 
     override fun pairedEndpoint(): AdbEndpoint? = pairedEndpoint
+
+    /** 用户显式忘记端点：清持久化与内存端点；当前 socket 保持不变，下次断开后自然不再重连 */
+    fun forgetPersistedEndpoint() {
+        AdbEndpointStore.clear()
+        pairedEndpoint = null
+    }
+
     override fun cancelAll(reason: String) = queue.cancelAll(reason)
 
     /** 自测：发送一次无害的 HOME 按键验证链路。 */

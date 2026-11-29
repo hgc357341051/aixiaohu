@@ -66,6 +66,10 @@ object OverlayStore {
     private val _overlayEnabled = MutableStateFlow(true)
     val overlayEnabled: StateFlow<Boolean> = _overlayEnabled.asStateFlow()
 
+    /** 异步读取是否完成（成功或失败都置 true）；保活管理器据此避免与冷启动恢复竞争 */
+    private val _initialized = MutableStateFlow(false)
+    val initialized: StateFlow<Boolean> = _initialized.asStateFlow()
+
     /**
      * 模式变更副作用钩子：由 App 注入 container.applyControlMode。
      * [fromRestore] 为 true 表示冷启动数据恢复，只收敛内存状态；
@@ -86,34 +90,40 @@ object OverlayStore {
         if (appContext != null) return
         appContext = context.applicationContext
         scope.launch {
-            val prefs = runCatching { appContext!!.overlayStoreDataStore.data.first() }.getOrNull() ?: return@launch
-            // 预置固定指令按钮只做反序列化兼容：旧数据读出后立即过滤，不再显示。
-            val decodedWidgets = prefs[KEY_WIDGETS]?.let { OverlayCodec.decodeWidgets(it) }.orEmpty()
-            val v2 = decodedWidgets.filterNot { it.kind == WidgetKind.COMMAND }
-            // 过滤后必须写回：否则下一次冷启动仍会读到旧的固定指令按钮
-            if (decodedWidgets.size != v2.size) persistWidgetsNow(v2)
-            if (v2.isNotEmpty()) {
-                _widgets.value = v2
-            } else {
-                val legacy = prefs[KEY_LEGACY]?.let { OverlayCodec.migrateLegacy(it) }.orEmpty()
-                    .filterNot { it.kind == WidgetKind.COMMAND }
-                if (legacy.isNotEmpty()) {
-                    _widgets.value = legacy
-                    persistWidgetsNow(legacy)
+            try {
+                val prefs = runCatching { appContext!!.overlayStoreDataStore.data.first() }.getOrNull()
+                    ?: return@launch
+                // 预置固定指令按钮只做反序列化兼容：旧数据读出后立即过滤，不再显示。
+                val decodedWidgets = prefs[KEY_WIDGETS]?.let { OverlayCodec.decodeWidgets(it) }.orEmpty()
+                val v2 = decodedWidgets.filterNot { it.kind == WidgetKind.COMMAND }
+                // 过滤后必须写回：否则下一次冷启动仍会读到旧的固定指令按钮
+                if (decodedWidgets.size != v2.size) persistWidgetsNow(v2)
+                if (v2.isNotEmpty()) {
+                    _widgets.value = v2
+                } else {
+                    val legacy = prefs[KEY_LEGACY]?.let { OverlayCodec.migrateLegacy(it) }.orEmpty()
+                        .filterNot { it.kind == WidgetKind.COMMAND }
+                    if (legacy.isNotEmpty()) {
+                        _widgets.value = legacy
+                        persistWidgetsNow(legacy)
+                    }
                 }
+                prefs[KEY_BALL]?.let { OverlayCodec.decodeBall(it) }?.let { _ball.value = it }
+                val macrosV2 = prefs[KEY_MACROS_V2]?.let { OverlayCodec.decodeMacros(it) }.orEmpty()
+                val restoredMacros = macrosV2.ifEmpty {
+                    prefs[KEY_MACROS]?.let { OverlayCodec.decodeMacros(it) }.orEmpty()
+                }
+                restoredMacros.takeIf { it.isNotEmpty() }?.let { _macros.value = it }
+                // control_mode_v2 优先；旧 control_mode_v1 经 fromKey 迁移（MANUAL → ACCESSIBILITY）。
+                val restored = ControlMode.fromKey(prefs[KEY_MODE_V2] ?: prefs[KEY_MODE_V1])
+                _controlMode.value = restored
+                _overlayEnabled.value = prefs[KEY_OVERLAY_ENABLED] ?: true
+                // 任意模式恢复只收敛内存状态；fromRestore=true 保证冷启动不启动服务/语音
+                notifyModeApplied(restored, true)
+            } finally {
+                // 读取成功、DataStore 异常或数据为空都算初始化结束，保活同步不得永久等待
+                _initialized.value = true
             }
-            prefs[KEY_BALL]?.let { OverlayCodec.decodeBall(it) }?.let { _ball.value = it }
-            val macrosV2 = prefs[KEY_MACROS_V2]?.let { OverlayCodec.decodeMacros(it) }.orEmpty()
-            val restoredMacros = macrosV2.ifEmpty {
-                prefs[KEY_MACROS]?.let { OverlayCodec.decodeMacros(it) }.orEmpty()
-            }
-            restoredMacros.takeIf { it.isNotEmpty() }?.let { _macros.value = it }
-            // control_mode_v2 优先；旧 control_mode_v1 经 fromKey 迁移（MANUAL → ACCESSIBILITY）。
-            val restored = ControlMode.fromKey(prefs[KEY_MODE_V2] ?: prefs[KEY_MODE_V1])
-            _controlMode.value = restored
-            _overlayEnabled.value = prefs[KEY_OVERLAY_ENABLED] ?: true
-            // 任意模式恢复只收敛内存状态；fromRestore=true 保证冷启动不启动服务/语音
-            notifyModeApplied(restored, true)
         }
     }
 

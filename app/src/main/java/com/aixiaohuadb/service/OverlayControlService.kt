@@ -113,9 +113,11 @@ class OverlayControlService : Service() {
         super.onCreate()
         overlayPermissionGranted = Settings.canDrawOverlays(this)
         if (!overlayPermissionGranted) {
+            runningInstance = null
             stopSelf()
             return
         }
+        runningInstance = this
         // 前台服务保活：进游戏后系统不会把普通后台 Service 直接杀掉并在 onDestroy 里拆掉全部悬浮件。
         // 低优先级常驻通知是"全局悬浮窗稳定存在"的必要代价，用户可从通知一键关闭悬浮窗。
         createOverlayNotificationChannel()
@@ -219,12 +221,22 @@ class OverlayControlService : Service() {
     }
 
     override fun onDestroy() {
+        if (runningInstance === this) runningInstance = null
         stopAllRecording()
         serviceScope?.cancel()
         executing.set(false)
         panelGeneration++
         detachAllOverlayViews()
         super.onDestroy()
+    }
+
+    /**
+     * 任务被划掉时不主动 stopSelf：specialUse FGS 是保活锚点，
+     * 只由 KeepAliveManager 在进程仍存活时延迟复核，已运行则不重复拉起。
+     */
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        super.onTaskRemoved(rootIntent)
+        KeepAliveManager.onOverlayTaskRemoved()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -1174,6 +1186,12 @@ class OverlayControlService : Service() {
     companion object {
         private const val OVERLAY_CHANNEL_ID = "overlay_control_channel"
         private const val OVERLAY_NOTIFICATION_ID = 1003
+
+        /** 进程内运行实例：保活同步用它判断是否需要拉起，避免重复 start 造成悬浮窗抖动 */
+        @Volatile
+        private var runningInstance: OverlayControlService? = null
+
+        fun isRunning(): Boolean = runningInstance != null
 
         /** 宏按钮全局常驻：面板关闭后仍可点击回放（当前为固定行为，无 UI 开关） */
         const val keepButtonsWhenPanelClosed = true

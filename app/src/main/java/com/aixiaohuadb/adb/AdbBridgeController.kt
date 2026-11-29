@@ -2,6 +2,7 @@ package com.aixiaohuadb.adb
 
 import android.content.Context
 import com.aixiaohuadb.service.ControlMode
+import com.aixiaohuadb.service.OverlayStore
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -58,6 +59,8 @@ class AdbBridgeController(
     private val foregroundConfirmTimeoutMs: Long = 3_000L,
     /** 测试 seam：阻塞探活所在 dispatcher，JVM 单测传入 testDispatcher 保证可确定性 */
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    /** 恢复时的控制模式门禁：默认读 OverlayStore；JVM 单测注入固定值避免 DataStore 依赖 */
+    private val modeProvider: () -> ControlMode = { OverlayStore.controlMode.value },
 ) {
     private val _state = MutableStateFlow(AdbBridgeState())
     val state: StateFlow<AdbBridgeState> = _state.asStateFlow()
@@ -89,6 +92,8 @@ class AdbBridgeController(
 
     fun start() {
         lifecycleLock.withLock {
+            // 显式启动=用户希望保活，允许进程被回收后恢复；失败路径会立刻翻转回 false。
+            AdbEndpointStore.setDesired(true)
             if (active) return@withLock
             active = true
             val currentSession = session.incrementAndGet()
@@ -125,6 +130,29 @@ class AdbBridgeController(
     fun isActive(expectedSession: Int? = null): Boolean =
         active && (expectedSession == null || expectedSession == session.get())
 
+    /** STICKY 重建时无法从 intent 取 session，直接取当前有效 session；未 active 返回 -1 */
+    fun activeSessionId(): Int = if (active) session.get() else -1
+
+    /**
+     * 进程重建后的受控恢复：仅在“当前处于 ADB 模式 + 用户仍希望保活 + 存在连接端点”时拉起。
+     *
+     * 三重门检缺一不可：
+     * 1. mode 必须是 ADB——防止无障碍/语音模式被冷启动拉起 ADB 前台服务；
+     * 2. desired——用户显式 stop()/前台启动失败已置 false，不会复活；
+     * 3. 存在最近一次“连接成功”端点。
+     *
+     * 并发正确性：全部判定与 start() 在同一 [lifecycleLock] 内完成（ReentrantLock 可重入），
+     * 消除 stop/start 竞态；start() 可能因前台启动失败同步翻转 active=false，
+     * 因此末尾必须返回真实 [isActive]，不能无条件 true。
+     */
+    fun restoreAfterProcessDeath(): Boolean = lifecycleLock.withLock {
+        if (modeProvider() != ControlMode.ADB) return@withLock false
+        if (!AdbEndpointStore.desired() || AdbEndpointStore.load() == null) return@withLock false
+        if (isActive()) return@withLock true
+        start()
+        isActive()
+    }
+
     /** FGS 真正 startForeground 成功后由 Service 回调；只确认，不清空其它状态 */
     fun reportForegroundStarted(sessionId: Int) {
         lifecycleLock.withLock {
@@ -139,6 +167,8 @@ class AdbBridgeController(
     fun reportForegroundStartFailed(message: String, sessionId: Int) {
         lifecycleLock.withLock {
             if (sessionId != session.get()) return@withLock
+            // 启动失败不是用户意图：立即撤销恢复许可，禁止进程重建后反复拉起失败的前台服务。
+            AdbEndpointStore.setDesired(false)
             foregroundTimeoutJob?.cancel()
             foregroundTimeoutJob = null
             foregroundConfirmed = false
@@ -157,6 +187,8 @@ class AdbBridgeController(
 
     fun stop() {
         lifecycleLock.withLock {
+            // 用户显式退出：撤销恢复许可；系统回收（onServiceDestroyed）不清 desired。
+            AdbEndpointStore.setDesired(false)
             if (!active && _state.value.phase == AdbBridgePhase.OFF) return@withLock
             foregroundTimeoutJob?.cancel()
             foregroundTimeoutJob = null
@@ -200,6 +232,8 @@ class AdbBridgeController(
 
     suspend fun connectLast(sessionId: Int = session.get()): Boolean {
         if (!active || sessionId != session.get()) return false
+        // AdbClient.connect() 成功后已把 pairedEndpoint 覆盖为“连接端点”，
+        // 进程重建时又从持久化端点恢复，因此这里不依赖无线调试配对端口。
         val endpoint = client.pairedEndpoint()
         if (endpoint == null) {
             if (sessionId == session.get()) {
