@@ -32,7 +32,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.abs
 import kotlin.math.hypot
 
 /**
@@ -101,9 +102,13 @@ class AccessibilityRecorder(
         }
         accessibility = service
         windowManager = service.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-        val view = RecorderView(context) { gesture ->
-            handleGesture(gesture)
-        }
+        val view = RecorderView(
+            context,
+            shouldSuppressEcho = { x, y, eventTimeMs ->
+                forwarding.shouldSuppressEcho(x, y, eventTimeMs)
+            },
+            onGesture = { gesture -> handleGesture(gesture) },
+        )
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT,
@@ -131,6 +136,7 @@ class AccessibilityRecorder(
         overlay = view
         overlayParams = params
         steps.clear()
+        forwarding.clear()
         // 统一时间基准：MotionEvent.eventTime 基于 uptimeMillis（不含深度睡眠）。
         // 过去用 elapsedRealtime 计算窗口，手机睡过觉后 acceptInputFromMs 远大于 eventTime，
         // 导致每一次手势都被早退、既不记录也不转发 —— "录制时点游戏没反应"的根因。
@@ -155,7 +161,7 @@ class AccessibilityRecorder(
     fun stop(): List<MacroStep> {
         if (!running) return steps.toList()
         running = false
-        forwarding.end()
+        forwarding.clear()
         removeOverlay()
         removeChip()
         ticker?.cancel()
@@ -165,7 +171,7 @@ class AccessibilityRecorder(
 
     fun cancel() {
         running = false
-        forwarding.end()
+        forwarding.clear()
         removeOverlay()
         removeChip()
         ticker?.cancel()
@@ -180,8 +186,11 @@ class AccessibilityRecorder(
 
     private fun handleGesture(gesture: RecordedGesture) {
         if (!running || paused) return
-        // 注入中的手势是转发回灌，不是用户新操作；既不记步骤，也绝不再转发一次。
-        if (forwarding.isActive()) return
+        // 兜底判断：正常回灌已在 DOWN 阶段被 RecorderView 吞掉；
+        // 这里只用"时间窗 + 坐标指纹"拦截漏网回灌，不能用 forwarding.isActive()
+        // 一刀切，否则转发期间用户的真实点击会被当成回灌吞掉。
+        val first = gesture.primarySamples.firstOrNull()
+        if (first != null && forwarding.shouldSuppressEcho(first.x, first.y, gesture.downAtMs)) return
 
         // 启动后 350ms 的窗口只用于"不把点新建宏本身录成一步"，
         // 但手势必须照常转发给游戏 —— 否则这段时间的点击被吞、游戏没反应。
@@ -277,6 +286,13 @@ class AccessibilityRecorder(
         }.filter { it.points.isNotEmpty() }
         if (pointers.isEmpty()) return
         val duration = (gesture.upAtMs - gesture.downAtMs).coerceIn(1L, 10_000L).toInt()
+        // 回灌判定只认"刚派发过的坐标 + 很短的时间窗"。不能用 active 标记直接吞掉
+        // DOWN，否则转发窗口内用户的真实点击会完全无响应。
+        val fingerprints = gesture.pointers.mapNotNull { pointer ->
+            pointer.samples.firstOrNull()?.let { sample ->
+                GestureFingerprint(sample.x, sample.y, 0L)
+            }
+        }
 
         // 必须在 launch 之前同步置位：注入手势可能早于窗口 flag 更新到达录制层。
         forwarding.begin()
@@ -285,6 +301,9 @@ class AccessibilityRecorder(
                 // 注入期间暂停/恢复也要串行：togglePause 若在锁外改 NOT_TOUCHABLE，
                 // 飞行中的注入手势会被重新可触摸的录制层吃回自己身上。
                 setTouchable(false)
+                // 指纹时间以真正拿到派发锁、窗口已切 NOT_TOUCHABLE 的时刻为准。
+                // begin() 到这里之间可能排队等待上一次转发，不能拿排队时间当回灌窗口。
+                forwarding.noteFingerprints(fingerprints, SystemClock.uptimeMillis())
                 try {
                     // 必须给回调兜底：dispatchGesture 被接受但系统不回调时，
                     // 录制层会永久停在 NOT_TOUCHABLE，表现为"录制中但完全点不动"。
@@ -298,7 +317,9 @@ class AccessibilityRecorder(
                 } finally {
                     // 暂停期间不能恢复成可触摸，否则透传会被打断
                     setTouchable(!paused)
-                    // dispatchGesture 回调后注入事件已投递完毕，此时才允许记录下一次真实手势。
+                    // updateViewLayout 是异步的：恢复可触摸后回灌可能才到达，
+                    // 指纹至少要保留到这段窗口结束，否则会产生重复步骤。
+                    if (!paused) delay(ECHO_WINDOW_MS)
                     forwarding.end()
                 }
             }
@@ -576,12 +597,20 @@ class AccessibilityRecorder(
 
     private class RecorderView(
         context: Context,
+        /** DOWN 到达时询问外层：这是否是刚转发手势的注入回灌。 */
+        private val shouldSuppressEcho: (x: Float, y: Float, eventTimeMs: Long) -> Boolean,
         private val onGesture: (RecordedGesture) -> Unit,
     ) : View(context) {
         private val pointers = LinkedHashMap<Int, PointerTrace>()
         private var downAtMs = 0L
         /** ACTION_UP 与 ACTION_CANCEL 可能连续到达；一次手势只能入账一次。 */
         private val emitOnce = GestureOnce()
+        /**
+         * 当前 DOWN 是否判定为注入回灌。回灌手势在源头被标记后：不 reset emitOnce、
+         * 不重建 pointers、UP/CANCEL 也不入账，彻底切断"回灌→新步骤→再转发"的链条。
+         * 由外层在 ACTION_DOWN 时依据转发指纹写入。
+         */
+        private var echoSuppressed = false
 
         init {
             isClickable = true
@@ -591,8 +620,13 @@ class AccessibilityRecorder(
 
         override fun onTouchEvent(event: MotionEvent): Boolean {
             val now = event.eventTime
+            // 被判定为回灌的手势整条吞掉：不能重建 pointers，更不能触碰
+            // emitOnce，否则回灌 DOWN 会覆盖真实手势状态，出现"7 步变 16 步"。
+            if (echoSuppressed && event.actionMasked != MotionEvent.ACTION_DOWN) return true
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    echoSuppressed = shouldSuppressEcho(event.rawX, event.rawY, now)
+                    if (echoSuppressed) return true
                     pointers.clear()
                     emitOnce.reset()
                     downAtMs = now
@@ -699,21 +733,84 @@ internal class GestureOnce {
 }
 
 /**
- * 转发窗口标记：dispatchGesture 的回灌手势必须被忽略。
- * 窗口 flag 更新是异步的，单靠 FLAG_NOT_TOUCHABLE 会漏掉回灌事件。
+ * 判定注入回灌的时间窗与坐标容差：回灌与刚转发的手势时间紧邻、坐标几乎一致。
+ * 只有同时命中这两个条件才吞掉 DOWN；转发期间其它坐标的真实点击仍然放行。
  */
-internal class ForwardingGuard {
-    private val active = AtomicBoolean(false)
+private const val ECHO_WINDOW_MS = 220L
+private const val ECHO_COORD_TOLERANCE_PX = 20f
+
+/** 一次刚转发过的手势起点；[atMs] 是真正开始派发的 uptime。 */
+internal data class GestureFingerprint(val x: Float, val y: Float, val atMs: Long)
+
+/**
+ * 转发窗口标记：dispatchGesture 注入的手势必须被忽略。
+ * 窗口 flag 更新是异步的，单靠 FLAG_NOT_TOUCHABLE 会漏掉回灌手势，导致一次点击被重复记录。
+ *
+ * 用引用计数而非单布尔：stop()/cancel() 会 clear()，在飞协程的 end() 不应把计数减成负数。
+ * 同时保存本次转发的坐标指纹：不能用 isActive() 一刀切吞掉所有 DOWN，
+ * 否则转发窗口内用户的真实点击会被吞，表现为"录制时点击无响应"。
+ */
+internal class ForwardingGuard(
+    private val echoWindowMs: Long = ECHO_WINDOW_MS,
+    private val coordTolerancePx: Float = ECHO_COORD_TOLERANCE_PX,
+) {
+    private val depth = AtomicInteger(0)
+    private val fingerprints = mutableListOf<GestureFingerprint>()
 
     fun begin() {
-        active.set(true)
+        depth.incrementAndGet()
+    }
+
+    /** 在真正拿到派发锁、窗口已切 NOT_TOUCHABLE 后登记回灌指纹。 */
+    fun noteFingerprints(source: List<GestureFingerprint>, atMs: Long) {
+        if (source.isEmpty()) return
+        synchronized(this) {
+            fingerprints += source.map { it.copy(atMs = atMs) }
+            while (fingerprints.size > MAX_FINGERPRINTS) {
+                fingerprints.removeAt(0)
+            }
+        }
+    }
+
+    /** DOWN 到达时判断是否为刚派发手势的回灌；顺带清理过期指纹。 */
+    fun shouldSuppressEcho(x: Float, y: Float, eventTimeMs: Long): Boolean {
+        if (!isActive()) return false
+        return synchronized(this) {
+            val iterator = fingerprints.iterator()
+            var matched = false
+            while (iterator.hasNext()) {
+                val fingerprint = iterator.next()
+                val elapsed = eventTimeMs - fingerprint.atMs
+                if (elapsed !in -echoWindowMs..echoWindowMs) {
+                    iterator.remove()
+                    continue
+                }
+                if (abs(x - fingerprint.x) <= coordTolerancePx &&
+                    abs(y - fingerprint.y) <= coordTolerancePx
+                ) {
+                    matched = true
+                    break
+                }
+            }
+            matched
+        }
     }
 
     fun end() {
-        active.set(false)
+        depth.updateAndGet { if (it > 0) it - 1 else 0 }
     }
 
-    fun isActive(): Boolean = active.get()
+    /** 录制结束时强制归零，避免在飞协程与后续录制交错。 */
+    fun clear() {
+        depth.set(0)
+        synchronized(this) { fingerprints.clear() }
+    }
+
+    fun isActive(): Boolean = depth.get() > 0
+
+    private companion object {
+        const val MAX_FINGERPRINTS = 32
+    }
 }
 
 /** 录制中的一次手势；多指时 [pointers] 有多个元素。 */
