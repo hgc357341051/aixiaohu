@@ -1,0 +1,577 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>脚本编辑页 UI 设计稿 v4</title>
+<style>
+  :root {
+    --brand:#3DF5C8; --brand-strong:#17C9A3; --brand-soft:#12332F; --brand-tint:#0C1F1E; --on-brand:#04130F;
+    --bg:#060A12; --surface:#0E1626; --surface2:#121E32;
+    --ink:#EAF3FF; --ink2:#B7C8DE; --muted:#8CA2BE; --line:#223552; --line-strong:#334A6B;
+    --warn:#FFB547; --warn-bg:#332711; --danger:#FF4D6D; --danger-bg:#35121C;
+    --info:#4DA3FF; --info-bg:#102640; --violet:#8B6CFF; --violet-bg:#201A3D;
+    --radius:14px;
+  }
+  * { box-sizing:border-box; }
+  body {
+    margin:0; min-height:100vh; color:var(--ink);
+    background:
+      radial-gradient(900px 500px at 12% -10%, rgba(61,245,200,.10), transparent 60%),
+      radial-gradient(800px 500px at 95% 10%, rgba(139,108,255,.10), transparent 60%),
+      var(--bg);
+    font-family: Inter, "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+    -webkit-font-smoothing:antialiased;
+  }
+  .wrap { max-width:1240px; margin:0 auto; padding:28px 24px 64px; }
+  .page-head { display:flex; align-items:flex-end; justify-content:space-between; gap:20px; margin-bottom:22px; }
+  .eyebrow { color:var(--brand); font-size:12px; letter-spacing:.16em; font-weight:700; text-transform:uppercase; }
+  h1 { margin:6px 0 6px; font-size:28px; line-height:1.2; letter-spacing:-.02em; }
+  .page-head p { margin:0; color:var(--muted); font-size:14px; }
+  .status-pill { padding:8px 12px; border:1px solid var(--warn); border-radius:999px; color:var(--warn); background:var(--warn-bg); font-size:12px; font-weight:700; white-space:nowrap; }
+
+  .layout { display:grid; grid-template-columns:430px 1fr; gap:28px; align-items:start; }
+  .phone-shell {
+    width:430px; height:900px; padding:12px; border-radius:30px;
+    background:linear-gradient(180deg,#162236,#0a111d); border:1px solid var(--line-strong);
+    box-shadow:0 28px 80px rgba(0,0,0,.55), inset 0 1px 0 rgba(255,255,255,.05);
+  }
+  .phone {
+    position:relative; width:100%; height:100%; overflow:hidden; border-radius:22px;
+    background:var(--bg); border:1px solid #1a2b44; display:flex; flex-direction:column;
+  }
+  .statusbar { height:26px; display:flex; align-items:center; justify-content:space-between; padding:0 14px; color:var(--ink2); font-size:11px; background:#070c15; }
+  .statusbar .dots { display:flex; gap:5px; align-items:center; }
+  .statusbar .dots i { display:block; width:5px; height:5px; border-radius:50%; background:var(--ink2); }
+  .statusbar .wifi { width:12px; height:8px; border:2px solid var(--ink2); border-bottom:0; border-radius:8px 8px 0 0; }
+
+  .appbar { display:flex; align-items:center; gap:10px; padding:12px 14px 10px; border-bottom:1px solid var(--line); }
+  .icon-btn { width:34px; height:34px; display:grid; place-items:center; border:1px solid var(--line); border-radius:10px; background:var(--surface); color:var(--ink2); cursor:pointer; }
+  .icon-btn svg { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+  .appbar h2 { margin:0; font-size:16px; letter-spacing:-.01em; }
+  .appbar .kicker { margin:0 0 2px; color:var(--brand); font-size:9px; letter-spacing:.18em; font-weight:800; }
+  .appbar .spacer { flex:1; }
+  .pill { padding:4px 8px; border-radius:999px; font-size:10px; font-weight:800; border:1px solid; white-space:nowrap; }
+  .pill.wip { color:var(--warn); border-color:#6b4e1c; background:var(--warn-bg); }
+  .pill.bind { color:var(--violet); border-color:#4b3f8c; background:var(--violet-bg); }
+
+  .screen { flex:1; overflow:auto; padding:14px 14px 84px; scrollbar-width:none; }
+  .screen::-webkit-scrollbar { display:none; }
+
+  .card {
+    position:relative; padding:13px; margin-bottom:12px;
+    border-radius:var(--radius) var(--radius) 5px var(--radius);
+    background:var(--surface); border:1px solid var(--line);
+  }
+  .card-title { display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:10px; }
+  .card-title b { font-size:13px; }
+  .card-title span { color:var(--muted); font-size:10px; }
+
+  .name-row { display:flex; align-items:center; gap:8px; }
+  .name-input {
+    flex:1; height:40px; display:flex; align-items:center; padding:0 11px;
+    border-radius:10px; background:var(--surface2); border:1px solid var(--line-strong);
+  }
+  .name-input input { width:100%; border:0; outline:0; background:transparent; color:var(--ink); font-size:14px; font-weight:700; }
+  .stats { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin-top:10px; }
+  .stat { padding:8px 9px; border-radius:10px; background:rgba(6,10,18,.45); border:1px solid var(--line); }
+  .stat b { display:block; font-size:18px; line-height:1; color:var(--ink); }
+  .stat span { display:block; margin-top:5px; font-size:10px; color:var(--muted); }
+  .float-row { display:flex; align-items:center; gap:10px; margin-top:11px; padding-top:10px; border-top:1px solid var(--line); }
+  .float-row > div { flex:1; min-width:0; }
+  .float-row b { display:block; font-size:12px; }
+  .float-row span { display:block; margin-top:3px; color:var(--muted); font-size:10px; line-height:1.4; }
+  .toggle { display:flex; align-items:center; cursor:pointer; flex:0 0 auto; }
+  .toggle input { display:none; }
+  .toggle .track { width:38px; height:21px; border-radius:999px; background:#24344d; border:1px solid var(--line-strong); position:relative; transition:.2s; }
+  .toggle .track::after { content:""; position:absolute; top:2px; left:2px; width:15px; height:15px; border-radius:50%; background:var(--ink2); transition:.2s; }
+  .toggle input:checked + .track { background:var(--brand-soft); border-color:var(--brand); }
+  .toggle input:checked + .track::after { transform:translateX(17px); background:var(--brand); }
+  .hint { margin-top:8px; color:var(--muted); font-size:10px; line-height:1.5; }
+
+  .section-head { display:flex; align-items:center; justify-content:space-between; margin:16px 2px 9px; }
+  .section-head h3 { margin:0; font-size:12px; letter-spacing:.12em; color:var(--ink2); text-transform:uppercase; }
+  .section-head .small { color:var(--muted); font-size:10px; }
+  .btn {
+    height:34px; padding:0 12px; border:0; border-radius:10px 10px 4px 10px;
+    font-size:11px; font-weight:750; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; gap:6px;
+  }
+  .btn.primary { background:var(--brand); color:var(--on-brand); }
+  .btn.ghost { background:var(--surface2); color:var(--ink2); border:1px solid var(--line); }
+  .btn.danger { background:var(--danger-bg); color:var(--danger); border:1px solid #5d2333; }
+  .btn.sm { height:28px; padding:0 9px; font-size:10px; border-radius:8px 8px 3px 8px; }
+
+  .toast { display:none; margin:0 2px 8px; padding:7px 9px; border-radius:8px; background:var(--brand-soft); border:1px solid #24594f; color:var(--brand); font-size:10px; }
+  .toast.show { display:block; }
+
+  .timeline { position:relative; }
+  .timeline::before { content:""; position:absolute; left:21px; top:12px; bottom:12px; width:1px; background:var(--line); }
+  .step {
+    position:relative; margin:0 0 10px 32px; padding:11px 11px 10px 12px;
+    border-radius:var(--radius) var(--radius) 5px var(--radius);
+    background:var(--surface); border:1px solid var(--line); cursor:pointer; transition:.16s;
+  }
+  .step::before { content:""; position:absolute; left:-29px; top:19px; width:9px; height:9px; border-radius:50%; background:var(--line-strong); border:2px solid var(--bg); }
+  .step:hover { border-color:var(--line-strong); }
+  .step.selected { border-color:var(--brand); background:linear-gradient(90deg,rgba(61,245,200,.06),var(--surface)); }
+  .step.selected::before { background:var(--brand); box-shadow:0 0 0 4px rgba(61,245,200,.14); }
+  .step-head { display:flex; align-items:center; gap:9px; }
+  .seq { width:22px; height:22px; border-radius:7px; display:grid; place-items:center; background:var(--brand-soft); border:1px solid #24594f; color:var(--brand); font-size:10px; font-weight:800; flex:0 0 auto; }
+  .type-icon { width:28px; height:28px; border-radius:9px; display:grid; place-items:center; flex:0 0 auto; }
+  .type-icon svg { width:15px; height:15px; fill:none; stroke:currentColor; stroke-width:1.9; stroke-linecap:round; stroke-linejoin:round; }
+  .type-icon.tap { color:var(--brand); background:var(--brand-soft); border:1px solid #24594f; }
+  .type-icon.swipe { color:var(--violet); background:var(--violet-bg); border:1px solid #4b3f8c; }
+  .type-icon.long { color:var(--warn); background:var(--warn-bg); border:1px solid #6b4e1c; }
+  .type-icon.wait { color:var(--muted); background:var(--surface2); border:1px solid var(--line-strong); }
+  .step-main { flex:1; min-width:0; }
+  .step-title { font-size:12px; font-weight:750; }
+  .step-meta { margin-top:3px; color:var(--muted); font-size:10px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .step-chips { display:flex; gap:5px; margin-top:7px; flex-wrap:wrap; }
+  .chip { padding:3px 7px; border-radius:7px; background:var(--surface2); border:1px solid var(--line); color:var(--ink2); font-size:9px; }
+  .chip.delay { color:var(--brand); border-color:#24594f; background:var(--brand-soft); }
+  .chev { color:var(--muted); font-size:11px; }
+  .step.selected .chev { color:var(--brand); }
+
+  .inspector { display:none; margin-top:11px; padding-top:11px; border-top:1px solid var(--line); }
+  .step.selected .inspector { display:block; }
+  .field-row { display:flex; align-items:center; gap:8px; margin-bottom:9px; }
+  .field-row label { width:62px; color:var(--muted); font-size:10px; flex:0 0 auto; }
+  .num-wrap { flex:1; display:flex; align-items:center; height:34px; border-radius:9px; background:var(--surface2); border:1px solid var(--line-strong); overflow:hidden; }
+  .num-wrap input { width:100%; min-width:0; border:0; outline:0; background:transparent; color:var(--ink); text-align:center; font-size:12px; font-weight:750; }
+  .num-wrap .unit { padding-right:9px; color:var(--muted); font-size:10px; }
+  .stepper { width:28px; height:34px; border:0; border-right:1px solid var(--line); background:transparent; color:var(--ink2); font-size:15px; cursor:pointer; }
+  .stepper:last-of-type { border-right:0; border-left:1px solid var(--line); }
+  .quick-label { margin-top:2px; color:var(--muted); font-size:10px; }
+  .quick-row { display:flex; gap:5px; margin-top:6px; }
+  .quick { flex:1; height:27px; border-radius:8px; background:var(--surface2); border:1px solid var(--line); color:var(--muted); font-size:10px; cursor:pointer; }
+  .quick.active { color:var(--brand); border-color:#24594f; background:var(--brand-soft); font-weight:800; }
+  .step-actions { display:flex; align-items:center; gap:6px; margin-top:11px; }
+  .step-actions .btn { flex:1; }
+
+  .foot-hint { margin:12px 2px 0; color:var(--muted); font-size:10px; line-height:1.5; }
+
+  .editor-bottom {
+    height:64px; display:flex; align-items:center; gap:9px; padding:0 14px;
+    border-top:1px solid var(--line); background:#080e19;
+  }
+  .editor-bottom .btn { height:42px; }
+  .editor-bottom .primary { flex:1; font-size:13px; }
+
+  .dialog-mask {
+    position:absolute; inset:0; z-index:5; display:none; align-items:center; justify-content:center;
+    padding:20px; background:rgba(3,7,13,.76); backdrop-filter:blur(2px);
+  }
+  .dialog-mask.show { display:flex; }
+  .dialog {
+    width:100%; padding:18px; border-radius:18px 18px 5px 18px;
+    background:var(--surface); border:1px solid var(--line-strong); box-shadow:0 20px 60px rgba(0,0,0,.6);
+  }
+  .dialog h4 { margin:0 0 8px; font-size:15px; }
+  .dialog p { margin:0 0 12px; color:var(--ink2); font-size:11px; line-height:1.65; }
+  .dialog input { width:100%; height:38px; padding:0 10px; border-radius:9px; background:var(--surface2); border:1px solid var(--line-strong); color:var(--ink); outline:0; font-size:12px; }
+  .dialog-actions { display:flex; gap:8px; margin-top:14px; }
+  .dialog-actions .btn { flex:1; }
+  .warn-note { margin-top:10px; padding-left:9px; border-left:3px solid var(--warn); color:#e8c98f; font-size:10px; line-height:1.5; }
+
+  .notes { min-width:0; }
+  .note-card { padding:20px; margin-bottom:16px; border-radius:18px 18px 5px 18px; background:rgba(14,22,38,.88); border:1px solid var(--line); }
+  .note-card h3 { margin:0 0 12px; font-size:15px; }
+  .note-card p, .note-card li { color:var(--ink2); font-size:13px; line-height:1.7; }
+  .note-card ul { margin:0; padding-left:18px; }
+  table { width:100%; border-collapse:collapse; font-size:12px; }
+  th,td { padding:9px 8px; border-bottom:1px solid var(--line); text-align:left; vertical-align:top; }
+  th { color:var(--muted); font-weight:700; }
+  td:first-child { color:var(--ink); font-weight:700; white-space:nowrap; }
+  .good { color:var(--brand); }
+  .bad { color:var(--danger); }
+  .kbd { display:inline-block; padding:1px 6px; border-radius:5px; border:1px solid var(--line-strong); background:var(--surface2); color:var(--ink); font-size:11px; }
+  .legend { display:grid; grid-template-columns:repeat(2,1fr); gap:9px; margin-top:10px; }
+  .legend div { padding:10px; border-radius:10px; background:var(--surface2); border:1px solid var(--line); font-size:11px; color:var(--ink2); }
+  .legend b { display:block; color:var(--ink); margin-bottom:4px; }
+  @media (max-width:980px) {
+    .layout { grid-template-columns:1fr; }
+    .phone-shell { margin:0 auto; }
+    .page-head { align-items:flex-start; flex-direction:column; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="page-head">
+    <div>
+      <div class="eyebrow">UI Proposal · Macro Editor</div>
+      <h1>脚本编辑页重写设计稿 v4</h1>
+      <p>目标：宏信息与悬浮显示一屏可见，步骤编排与参数调整分层；删除与保存都二次确认，避免误触丢改动。</p>
+    </div>
+    <div class="status-pill">v4 · 仅预览 · 未改 App 代码</div>
+  </div>
+
+  <div class="layout">
+    <!-- 手机预览 -->
+    <div class="phone-shell">
+      <div class="phone">
+        <div class="statusbar">
+          <span>18:12</span>
+          <div class="dots"><i></i><i></i><div class="wifi"></div></div>
+        </div>
+
+        <div class="appbar">
+          <button class="icon-btn" aria-label="返回">
+            <svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg>
+          </button>
+          <div>
+            <p class="kicker">GAME OPS</p>
+            <h2>名刀换装 / EDIT</h2>
+          </div>
+          <div class="spacer"></div>
+          <span class="pill wip">WIP</span>
+          <button class="icon-btn" aria-label="更多">
+            <svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg>
+          </button>
+        </div>
+
+        <div class="screen">
+          <!-- 宏信息 -->
+          <section class="card">
+            <div class="card-title">
+              <b>宏信息</b>
+              <span>修改后需保存</span>
+            </div>
+            <div class="name-row">
+              <label class="name-input"><input value="名刀换装" /></label>
+              <span class="pill bind">音量＋</span>
+            </div>
+            <div class="stats">
+              <div class="stat"><b>6</b><span>步骤</span></div>
+              <div class="stat"><b>3.6s</b><span>总时长</span></div>
+              <div class="stat"><b>0.7s</b><span>总延迟</span></div>
+            </div>
+            <div class="float-row">
+              <div>
+                <b>在悬浮窗显示</b>
+                <span>控制这个宏对应的悬浮按钮是否可见</span>
+              </div>
+              <label class="toggle"><input type="checkbox" id="widgetToggle" checked /><span class="track"></span></label>
+            </div>
+            <p class="hint">这里只控制悬浮显示；宏总开关在「宏面板」，按键绑定在「宏面板 → 按键映射」。修改后需点「保存宏」。</p>
+          </section>
+
+          <div class="section-head">
+            <h3>步骤时间轴</h3>
+            <button class="btn ghost sm" id="batchBtn">批量延迟</button>
+          </div>
+          <div class="toast" id="batchToast">已覆盖 6 步为 0.50 秒 · 点「保存宏」后生效</div>
+
+          <div class="timeline">
+            <!-- step 1 -->
+            <article class="step" data-step="1">
+              <div class="step-head">
+                <span class="seq">01</span>
+                <span class="type-icon tap"><svg viewBox="0 0 24 24"><path d="M9 11V5a2 2 0 014 0v5"/><path d="M9 11a2 2 0 014 0"/><path d="M13 11a2 2 0 014 0v2a6 6 0 01-6 6h-1a6 6 0 01-6-6v-2a2 2 0 014 0"/></svg></span>
+                <div class="step-main">
+                  <div class="step-title">点击 · (32%, 61%)</div>
+                  <div class="step-meta">持续 80ms · 延迟 0.20s</div>
+                  <div class="step-chips"><span class="chip">TAP</span><span class="chip delay">+0.20s</span></div>
+                </div>
+                <span class="chev">▾</span>
+              </div>
+              <div class="inspector"></div>
+            </article>
+
+            <!-- step 2 selected -->
+            <article class="step selected" data-step="2">
+              <div class="step-head">
+                <span class="seq">02</span>
+                <span class="type-icon swipe"><svg viewBox="0 0 24 24"><path d="M5 19l6-6"/><path d="M11 13l3 3"/><path d="M14 16l5-5"/><circle cx="5" cy="19" r="2"/><circle cx="19" cy="11" r="2"/></svg></span>
+                <div class="step-main">
+                  <div class="step-title">滑动 · 4 个轨迹点</div>
+                  <div class="step-meta">持续 320ms · 延迟 0.50s</div>
+                  <div class="step-chips"><span class="chip">SWIPE</span><span class="chip delay">+0.50s</span></div>
+                </div>
+                <span class="chev">▴</span>
+              </div>
+              <div class="inspector">
+                <div class="field-row">
+                  <label>手势持续</label>
+                  <div class="num-wrap">
+                    <button class="stepper" data-target="dur" data-delta="-20">−</button>
+                    <input id="dur" value="320" />
+                    <span class="unit">ms</span>
+                    <button class="stepper" data-target="dur" data-delta="20">＋</button>
+                  </div>
+                </div>
+                <div class="field-row">
+                  <label>本步延迟</label>
+                  <div class="num-wrap">
+                    <button class="stepper" data-target="delay" data-delta="-0.1">−</button>
+                    <input id="delay" value="0.50" />
+                    <span class="unit">s</span>
+                    <button class="stepper" data-target="delay" data-delta="0.1">＋</button>
+                  </div>
+                </div>
+                <div class="quick-label">快捷延迟</div>
+                <div class="quick-row">
+                  <button class="quick" data-val="0">0s</button>
+                  <button class="quick" data-val="0.2">0.2s</button>
+                  <button class="quick active" data-val="0.5">0.5s</button>
+                  <button class="quick" data-val="1">1.0s</button>
+                  <button class="quick" data-val="2">2.0s</button>
+                </div>
+                <div class="step-actions">
+                  <button class="btn danger sm" id="deleteStepBtn">删除这一步</button>
+                </div>
+              </div>
+            </article>
+
+            <!-- step 3 -->
+            <article class="step" data-step="3">
+              <div class="step-head">
+                <span class="seq">03</span>
+                <span class="type-icon wait"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 7v5l3 2"/></svg></span>
+                <div class="step-main">
+                  <div class="step-title">等待 · 400ms</div>
+                  <div class="step-meta">延迟 0.10s</div>
+                  <div class="step-chips"><span class="chip">WAIT</span><span class="chip delay">+0.10s</span></div>
+                </div>
+                <span class="chev">▾</span>
+              </div>
+              <div class="inspector"></div>
+            </article>
+
+            <!-- step 4 -->
+            <article class="step" data-step="4">
+              <div class="step-head">
+                <span class="seq">04</span>
+                <span class="type-icon long"><svg viewBox="0 0 24 24"><path d="M9 11V5a2 2 0 014 0v5"/><path d="M9 11a2 2 0 014 0"/><path d="M13 11a2 2 0 014 0v2a6 6 0 01-6 6h-1a6 6 0 01-6-6v-2a2 2 0 014 0"/></svg></span>
+                <div class="step-main">
+                  <div class="step-title">长按 · (71%, 44%)</div>
+                  <div class="step-meta">持续 600ms · 延迟 0s</div>
+                  <div class="step-chips"><span class="chip">LONG</span></div>
+                </div>
+                <span class="chev">▾</span>
+              </div>
+              <div class="inspector"></div>
+            </article>
+          </div>
+
+          <p class="foot-hint">整段播放请保存后回到宏面板点「运行」。</p>
+        </div>
+
+        <div class="editor-bottom">
+          <button class="btn danger" id="deleteMacroBtn">删除</button>
+          <button class="btn primary" id="saveBtn">保存宏</button>
+        </div>
+
+        <!-- 批量延迟二次确认 -->
+        <div class="dialog-mask" id="batchDialog">
+          <div class="dialog">
+            <h4>覆盖全部步骤延迟？</h4>
+            <p>将当前脚本的 <b>6</b> 个步骤统一设为下面的延迟，覆盖后需要点「保存宏」才会持久化。其它脚本不受影响。</p>
+            <input id="batchInput" value="0.50" />
+            <p class="warn-note">这是内存覆盖，不是立即写盘；返回或放弃改动会丢失。</p>
+            <div class="dialog-actions">
+              <button class="btn ghost" id="batchCancel">取消</button>
+              <button class="btn primary" id="batchConfirm">确认覆盖</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 删除单步二次确认 -->
+        <div class="dialog-mask" id="deleteStepDialog">
+          <div class="dialog">
+            <h4>删除第 2 步？</h4>
+            <p>只删除这一个步骤，其它步骤不受影响。这一步删除后还需要点「保存宏」才会落盘。</p>
+            <p class="warn-note">删除后可用返回放弃全部改动，但已确认的那一步不会单独恢复。</p>
+            <div class="dialog-actions">
+              <button class="btn ghost" id="deleteStepCancel">取消</button>
+              <button class="btn danger" id="deleteStepConfirm">确认删除</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 删除整条宏二次确认 -->
+        <div class="dialog-mask" id="deleteMacroDialog">
+          <div class="dialog">
+            <h4>删除「名刀换装」？</h4>
+            <p>删除后无法恢复，该宏会从悬浮按钮、按键绑定和语音绑定中一并移除。</p>
+            <p class="warn-note">这是不可撤销操作；如果只是想隐藏按钮，请关掉「在悬浮窗显示」。</p>
+            <div class="dialog-actions">
+              <button class="btn ghost" id="deleteMacroCancel">取消</button>
+              <button class="btn danger" id="deleteMacroConfirm">确认删除宏</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 保存宏二次确认 -->
+        <div class="dialog-mask" id="saveDialog">
+          <div class="dialog">
+            <h4>保存这次修改？</h4>
+            <p>将写入名称、<b>6</b> 个步骤、各步延迟，以及「在悬浮窗显示」开关状态。悬浮按钮位置不会改变。</p>
+            <div class="dialog-actions">
+              <button class="btn ghost" id="saveCancel">继续编辑</button>
+              <button class="btn primary" id="saveConfirm">确认保存</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 设计说明 -->
+    <div class="notes">
+      <div class="note-card">
+        <h3>为什么这样改</h3>
+        <ul>
+          <li><span class="bad">旧问题：</span>坐标预览固定占首屏，但编辑步骤时几乎不看，纯属占位。</li>
+          <li><span class="bad">旧问题：</span>编辑页缺少「当前脚本在悬浮窗显示」开关，用户要回到悬浮控制面板找。</li>
+          <li><span class="bad">旧问题：</span>每步同时出现“时长滑条 + 延迟输入 + 快捷延迟 + 试跑 + 上下移动”，卡片一展开就很长。</li>
+          <li><span class="bad">旧问题：</span>单步试跑要切到执行态，编辑页里使用率低；上下移动按钮也容易误触。</li>
+          <li><span class="bad">旧问题：</span>延迟已改成秒数输入，时长却还是 Slider，操作语言不一致。</li>
+          <li><span class="bad">旧问题：</span>保存与删除在底部等宽，删除容易误触；保存也没有确认，写盘前没有复核机会。</li>
+          <li><span class="bad">旧问题：</span>步骤删除点了就生效，单步误删只能靠整页返回挽回。</li>
+          <li><span class="good">新结构：</span>宏信息（含悬浮显示）→ 步骤时间轴；一次只展开一个步骤。</li>
+          <li><span class="good">新结构：</span>时长与延迟都改成数字输入 + 步进，快捷延迟只作为快捷入口。</li>
+          <li><span class="good">新结构：</span>检查器只留时长、延迟、快捷延迟与删除；试跑和上下移动移除。</li>
+          <li><span class="good">新结构：</span>删除这一步、删除宏、保存宏都加二次确认，确认文案写明影响范围。</li>
+        </ul>
+      </div>
+
+      <div class="note-card">
+        <h3>页面分层</h3>
+        <table>
+          <thead><tr><th>层</th><th>内容</th><th>作用</th></tr></thead>
+          <tbody>
+            <tr><td>宏信息</td><td>名称、步数、总时长、总延迟、悬浮显示开关、绑定标签</td><td>一屏看清“这是什么宏”与“按钮显不显示”</td></tr>
+            <tr><td>时间轴</td><td>序号 + 类型图标 + 摘要 + 延迟 chip</td><td>扫读顺序与节奏，不展开也能看懂</td></tr>
+            <tr><td>检查器</td><td>时长、延迟、快捷延迟、删除</td><td>只留必要项，不出现试跑与排序</td></tr>
+            <tr><td>底部栏</td><td>删除次级 + 保存主操作，均二次确认</td><td>降低破坏性操作权重，写盘前可复核</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="note-card">
+        <h3>数据映射</h3>
+        <table>
+          <thead><tr><th>现有字段</th><th>设计稿位置</th><th>变化</th></tr></thead>
+          <tbody>
+            <tr><td>name</td><td>宏信息输入框</td><td>保留</td></tr>
+            <tr><td>OverlayWidget.enabled</td><td>「在悬浮窗显示」开关</td><td>新增入口；保存时按 macro:{id} 调 setWidgetEnabled</td></tr>
+            <tr><td>MacroConfig.enabled</td><td>不在本页</td><td>宏总开关仍在宏面板，与悬浮显示互不影响</td></tr>
+            <tr><td>steps[].delayBeforeMs</td><td>本步延迟输入 + 快捷延迟</td><td>保留秒数输入</td></tr>
+            <tr><td>durationMs / waitMs</td><td>手势持续 / 等待时长</td><td>Slider → 数字输入 + 步进</td></tr>
+            <tr><td>MacroKeyBindings</td><td>只读“音量＋”标签</td><td>编辑仍留在宏面板</td></tr>
+            <tr><td>全局延迟覆盖</td><td>时间轴头部按钮 + 二次确认</td><td>文案更明确“仅本脚本 / 需保存”</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="note-card">
+        <h3>主要状态</h3>
+        <div class="legend">
+          <div><b>默认态</b>所有步骤折叠，悬浮显示开关反映当前按钮状态。</div>
+          <div><b>编辑某步</b>点击步骤卡展开检查器，其他卡自动收起。</div>
+          <div><b>悬浮显示关闭</b>开关关掉后标脏，保存后对应按钮从屏幕移除，宏与绑定保留。</div>
+          <div><b>批量覆盖</b>弹二次确认，输入秒数，确认后显示“待保存”提示。</div>
+          <div><b>删除这一步</b>确认文案说明只删一步、仍需保存；取消则保持原样。</div>
+          <div><b>删除宏</b>确认文案说明不可恢复，并提示只想隐藏按钮可关悬浮显示。</div>
+          <div><b>保存宏</b>确认文案列出将写入的内容：名称、步骤、延迟、悬浮显示。</div>
+        </div>
+      </div>
+
+      <div class="note-card">
+        <h3>视觉与可用性</h3>
+        <ul>
+          <li>沿用 GAME OPS 色板：深空底 <span class="kbd">#060A12</span>、Mint <span class="kbd">#3DF5C8</span>、三圆角一切角卡片。</li>
+          <li>悬浮显示用文字 + 开关双重表达，不靠颜色猜状态；关闭后仍写明“宏与绑定保留”。</li>
+          <li>步骤类型不只靠颜色：图标 + 文字（TAP / SWIPE / LONG / WAIT）双重表达。</li>
+          <li>延迟 chip 直接显示 <span class="kbd">+0.50s</span>，扫读时不用展开就能看出节奏。</li>
+          <li>数字输入步进：时长 20ms 一档，延迟 0.1s 一档；仍允许手动输入小数。</li>
+          <li>删除宏从底部等宽按钮改为左侧次级按钮，并新增二次确认，避免误触。</li>
+          <li>步骤删除只在展开的检查器里出现，并明确写“删除这一步”，也带二次确认。</li>
+          <li>保存同样二次确认，确认按钮用主色，删除确认用危险色，两者不混淆。</li>
+        </ul>
+      </div>
+
+      <div class="note-card">
+        <h3>待你确认</h3>
+        <p>请确认是否按这个方向实现：</p>
+        <ul>
+          <li>去掉坐标预览，首屏直接给宏信息与步骤</li>
+          <li>在宏信息区加入「在悬浮窗显示」开关，保存时写入 OverlayWidget.enabled</li>
+          <li>时长从 Slider 改为数字输入 + 步进，与延迟输入语言一致</li>
+          <li>一次只展开一个步骤，避免长页面里多张检查器堆叠</li>
+          <li>移除「试跑这一步」与上移/下移，检查器只留时长、延迟、快捷延迟、删除</li>
+          <li>批量延迟保留二次确认，明确“只改当前脚本 / 需点保存”</li>
+          <li>删除这一步、删除宏、保存宏都增加二次确认窗口</li>
+        </ul>
+        <p>批准后再改 Compose 代码；目前没有动 App 实现。</p>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+  // 一次只展开一个步骤
+  const steps = document.querySelectorAll('.step');
+  steps.forEach(step => {
+    step.querySelector('.step-head').addEventListener('click', () => {
+      const wasSelected = step.classList.contains('selected');
+      steps.forEach(s => { s.classList.remove('selected'); s.querySelector('.chev').textContent = '▾'; });
+      if (!wasSelected) {
+        step.classList.add('selected');
+        step.querySelector('.chev').textContent = '▴';
+      }
+    });
+  });
+
+  // 数字步进
+  document.querySelectorAll('.stepper').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const input = document.getElementById(btn.dataset.target);
+      const delta = parseFloat(btn.dataset.delta);
+      const next = (parseFloat(input.value) || 0) + delta;
+      input.value = btn.dataset.target === 'dur'
+        ? String(Math.max(0, Math.round(next)))
+        : next.toFixed(2);
+    });
+  });
+
+  // 快捷延迟
+  document.querySelectorAll('.quick').forEach(q => {
+    q.addEventListener('click', () => {
+      document.querySelectorAll('.quick').forEach(x => x.classList.remove('active'));
+      q.classList.add('active');
+      document.getElementById('delay').value = parseFloat(q.dataset.val).toFixed(2);
+    });
+  });
+
+  // 批量延迟确认
+  const dialog = document.getElementById('batchDialog');
+  document.getElementById('batchBtn').addEventListener('click', () => dialog.classList.add('show'));
+  document.getElementById('batchCancel').addEventListener('click', () => dialog.classList.remove('show'));
+  document.getElementById('batchConfirm').addEventListener('click', () => {
+    const v = parseFloat(document.getElementById('batchInput').value) || 0;
+    document.getElementById('batchToast').textContent = '已覆盖 6 步为 ' + v.toFixed(2) + ' 秒 · 点「保存宏」后生效';
+    document.getElementById('batchToast').classList.add('show');
+    dialog.classList.remove('show');
+  });
+
+  // 删除单步确认
+  const deleteStepDialog = document.getElementById('deleteStepDialog');
+  document.getElementById('deleteStepBtn').addEventListener('click', () => deleteStepDialog.classList.add('show'));
+  document.getElementById('deleteStepCancel').addEventListener('click', () => deleteStepDialog.classList.remove('show'));
+  document.getElementById('deleteStepConfirm').addEventListener('click', () => deleteStepDialog.classList.remove('show'));
+
+  // 删除整条宏确认
+  const deleteMacroDialog = document.getElementById('deleteMacroDialog');
+  document.getElementById('deleteMacroBtn').addEventListener('click', () => deleteMacroDialog.classList.add('show'));
+  document.getElementById('deleteMacroCancel').addEventListener('click', () => deleteMacroDialog.classList.remove('show'));
+  document.getElementById('deleteMacroConfirm').addEventListener('click', () => deleteMacroDialog.classList.remove('show'));
+
+  // 保存宏确认
+  const saveDialog = document.getElementById('saveDialog');
+  document.getElementById('saveBtn').addEventListener('click', () => saveDialog.classList.add('show'));
+  document.getElementById('saveCancel').addEventListener('click', () => saveDialog.classList.remove('show'));
+  document.getElementById('saveConfirm').addEventListener('click', () => saveDialog.classList.remove('show'));
+</script>
+</body>
+</html>

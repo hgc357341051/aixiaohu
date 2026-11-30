@@ -8,8 +8,8 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.aixiaohuadb.exec.ExecStep
+import com.aixiaohuadb.exec.MacroKeyBindings
 import com.aixiaohuadb.exec.MacroKeyTrigger
-import com.aixiaohuadb.exec.stepKeyTrigger
 import com.aixiaohuadb.monitor.Diagnostics
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -35,6 +35,7 @@ object OverlayStore {
     private val KEY_WIDGETS = stringPreferencesKey("widgets_v3")
     private val KEY_BALL = stringPreferencesKey("ball_v2")
     private val KEY_MACROS = stringPreferencesKey("macros_v3")
+    private val KEY_KEY_BINDINGS = stringPreferencesKey("key_bindings_v1")
     private val KEY_MODE = stringPreferencesKey("control_mode_v3")
     private val KEY_OVERLAY_ENABLED = booleanPreferencesKey("overlay_enabled_v2")
 
@@ -50,6 +51,10 @@ object OverlayStore {
 
     private val _macros = MutableStateFlow(emptyList<MacroConfig>())
     val macros: StateFlow<List<MacroConfig>> = _macros.asStateFlow()
+
+    /** 宏级按键绑定：每个监听按键只指向一个宏，触发时执行整条宏。 */
+    private val _keyBindings = MutableStateFlow(MacroKeyBindings.EMPTY)
+    val keyBindings: StateFlow<MacroKeyBindings> = _keyBindings.asStateFlow()
 
     /** 录制完成待命名宏；命名失败时设置页兜底保存 */
     private val _pendingMacro = MutableStateFlow<MacroConfig?>(null)
@@ -97,6 +102,8 @@ object OverlayStore {
                     prefs[KEY_WIDGETS]?.let { OverlayCodec.decodeWidgets(it) }?.let { _widgets.value = it }
                     prefs[KEY_BALL]?.let { OverlayCodec.decodeBall(it) }?.let { _ball.value = it }
                     prefs[KEY_MACROS]?.let { OverlayCodec.decodeMacros(it) }?.let { _macros.value = it }
+                    prefs[KEY_KEY_BINDINGS]?.let { MacroKeyBindings.decode(it) }
+                        ?.let { _keyBindings.value = it.prune(_macros.value.map { macro -> macro.macroId }.toSet()) }
                     val restored = ControlMode.fromKey(prefs[KEY_MODE])
                     _controlMode.value = restored
                     _overlayEnabled.value = prefs[KEY_OVERLAY_ENABLED] ?: true
@@ -118,19 +125,34 @@ object OverlayStore {
         OverlayWidget.macroIdOf(id)?.let { macroId -> _macros.value.firstOrNull { it.macroId == macroId } }
 
     /**
-     * 按键映射查询：只扫描用户显式配置的步骤，不设全局真源。
-     * 同一触发器被多条指令占用时按宏列表顺序取第一条，避免音量键一次触发多条宏。
+     * 按键映射查询：绑定表是唯一真源；宏被删除或停用时视为未绑定，
+     * 这样系统原音量/媒体行为不会被“空映射”吞掉。
      */
-    fun hasAnyKeyTrigger(): Boolean =
-        MacroKeyTrigger.entries.any { trigger -> hasKeyTrigger(trigger) }
+    fun hasAnyKeyBinding(): Boolean =
+        MacroKeyTrigger.entries.any { targetMacroFor(it) != null }
 
-    fun hasKeyTrigger(trigger: MacroKeyTrigger): Boolean =
-        _macros.value.any { macro -> macro.steps.any { it.stepKeyTrigger == trigger } }
+    fun hasKeyBinding(trigger: MacroKeyTrigger): Boolean = targetMacroFor(trigger) != null
 
-    fun findKeyTriggerStep(trigger: MacroKeyTrigger): Pair<MacroConfig, ExecStep>? =
-        _macros.value.firstNotNullOfOrNull { macro ->
-            macro.steps.firstOrNull { it.stepKeyTrigger == trigger }?.let { macro to it }
-        }
+    /** 返回绑定目标宏；目标不存在或已停用时返回 null。 */
+    fun targetMacroFor(trigger: MacroKeyTrigger): MacroConfig? {
+        val macroId = _keyBindings.value.target(trigger) ?: return null
+        return _macros.value.firstOrNull { it.macroId == macroId && it.enabled }
+    }
+
+    fun setKeyBinding(trigger: MacroKeyTrigger, macroId: Long?) {
+        val target = macroId?.takeIf { id -> _macros.value.any { it.macroId == id } }
+        _keyBindings.value = _keyBindings.value.with(trigger, target)
+        schedulePersist()
+    }
+
+    /** 批量导入时合并绑定；传入的宏 id 必须已完成重映射。 */
+    fun mergeKeyBindings(bindings: Map<MacroKeyTrigger, Long>) {
+        if (bindings.isEmpty()) return
+        var next = _keyBindings.value
+        bindings.forEach { (trigger, macroId) -> next = next.with(trigger, macroId) }
+        _keyBindings.value = next.prune(_macros.value.map { it.macroId }.toSet())
+        schedulePersist()
+    }
 
     fun nextMacroId(): Long = nextMacroId(_macros.value)
 
@@ -239,7 +261,8 @@ object OverlayStore {
 
     /**
      * 录制完成保存：分配 id、创建对应按钮（右缘堆叠），返回 macroId。
-     * [enabled] 由命名时的"创建后显示悬浮按钮"决定，默认显示；关闭只隐藏按钮，宏本身仍可语音触发。
+     * [enabled] 由命名时的"创建后显示悬浮按钮"决定，只影响按钮可见性；
+     * 宏本身默认启用，总开关在宏列表单独控制。
      */
     fun saveMacro(name: String, steps: List<ExecStep>, enabled: Boolean = true): Long {
         val macroId = nextMacroId()
@@ -280,8 +303,56 @@ object OverlayStore {
         }
     }
 
+    /**
+     * 宏总开关：停用后按键绑定、悬浮按钮、面板与语音绑定都不触发，但配置保留。
+     * 按钮悬浮显示由 widgets.enabled 单独控制，两者互不影响。
+     */
+    fun setMacroEnabled(macroId: Long, enabled: Boolean) {
+        _macros.value = _macros.value.map {
+            if (it.macroId == macroId) it.copy(enabled = enabled) else it
+        }
+        schedulePersist()
+    }
+
+    /** 导入到新宏：调用方已分配好唯一 id；同时创建对应悬浮按钮。 */
+    fun addImportedMacro(macro: MacroConfig) {
+        val safe = macro.copy(
+            name = OverlayCodec.sanitizeLabel(macro.name),
+            steps = macro.steps.take(MacroConfig.MAX_STEPS),
+        )
+        _macros.value = _macros.value + safe
+        mutateWidgets { current ->
+            val fy = 0.28f + current.count { it.enabled } * 0.13f
+            current + OverlayWidget(
+                id = "macro:${safe.macroId}",
+                kind = WidgetKind.MACRO,
+                macroId = safe.macroId,
+                label = safe.name,
+                fx = 0.92f,
+                fy = fy.coerceAtMost(0.86f),
+                enabled = safe.enabled,
+            )
+        }
+    }
+
+    /** 导入到已有宏：保留 id 与按钮位置，只替换名称、步骤和启用状态。 */
+    fun replaceImportedMacro(macroId: Long, name: String, steps: List<ExecStep>, enabled: Boolean) {
+        val safeName = OverlayCodec.sanitizeLabel(name)
+        _macros.value = _macros.value.map {
+            if (it.macroId == macroId) {
+                it.copy(name = safeName, steps = steps.take(MacroConfig.MAX_STEPS), enabled = enabled)
+            } else {
+                it
+            }
+        }
+        mutateWidgets { current ->
+            current.map { if (it.id == "macro:$macroId") it.copy(label = safeName) else it }
+        }
+    }
+
     fun removeMacro(macroId: Long) {
         _macros.value = _macros.value.filterNot { it.macroId == macroId }
+        _keyBindings.value = _keyBindings.value.prune(_macros.value.map { it.macroId }.toSet())
         mutateWidgets { current -> current.filterNot { it.id == "macro:$macroId" } }
     }
 
@@ -314,6 +385,7 @@ object OverlayStore {
         widgets = _widgets.value,
         ball = _ball.value,
         macros = _macros.value,
+        keyBindings = _keyBindings.value,
         controlMode = _controlMode.value,
         overlayEnabled = _overlayEnabled.value,
     )
@@ -324,6 +396,7 @@ object OverlayStore {
         _widgets.value = snapshot.widgets
         _ball.value = snapshot.ball
         _macros.value = snapshot.macros
+        _keyBindings.value = snapshot.keyBindings.prune(snapshot.macros.map { it.macroId }.toSet())
         _controlMode.value = snapshot.controlMode
         _overlayEnabled.value = snapshot.overlayEnabled
         _pendingMacro.value = null
@@ -368,6 +441,7 @@ object OverlayStore {
         val widgetsRaw = OverlayCodec.encodeWidgets(_widgets.value)
         val ballRaw = OverlayCodec.encodeBall(_ball.value)
         val macrosRaw = OverlayCodec.encodeMacros(_macros.value)
+        val keyBindingsRaw = _keyBindings.value.encode()
         val modeKey = _controlMode.value.name
         writeMutex.withLock {
             runCatching {
@@ -375,6 +449,7 @@ object OverlayStore {
                     it[KEY_WIDGETS] = widgetsRaw
                     it[KEY_BALL] = ballRaw
                     it[KEY_MACROS] = macrosRaw
+                    it[KEY_KEY_BINDINGS] = keyBindingsRaw
                     it[KEY_MODE] = modeKey
                     it[KEY_OVERLAY_ENABLED] = _overlayEnabled.value
                 }

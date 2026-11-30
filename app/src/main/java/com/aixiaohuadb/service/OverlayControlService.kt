@@ -652,15 +652,19 @@ class OverlayControlService : Service() {
             return
         }
         val container = (application as App).container
-        val action = OverlayStore.macroByWidgetId(w.id)?.let { macro ->
-            // 延迟已下沉到每条指令并随宏保存；点击回放不再读取任何全局覆盖。
-            MacroResolver.buildCommandAction(macro)
-        }
-        if (action == null) {
+        val macro = OverlayStore.macroByWidgetId(w.id)
+        if (macro == null) {
             Toast.makeText(this, "宏不存在，请重新录制", Toast.LENGTH_SHORT).show()
             flashResult(w, view, false)
             return
         }
+        if (!macro.enabled) {
+            Toast.makeText(this, "宏已停用，请在宏列表重新开启", Toast.LENGTH_SHORT).show()
+            flashResult(w, view, false)
+            return
+        }
+        // 延迟已下沉到每条指令并随宏保存；点击回放不再读取任何全局覆盖。
+        val action = MacroResolver.buildCommandAction(macro)
         if (action.steps.isEmpty()) {
             Toast.makeText(this, "宏为空，请重新录制", Toast.LENGTH_SHORT).show()
             flashResult(w, view, false)

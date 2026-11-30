@@ -8,7 +8,8 @@ import kotlin.math.roundToLong
  * 步长延迟的共享纯函数。
  *
  * 延迟已经从"全局策略"下沉到每条脚本指令：MacroStep.delayBeforeMs 是唯一真源，
- * 编辑、保存、回放都直接读写它，不再存在运行时覆盖其它步骤的模式。
+ * 编辑、保存、回放都直接读写它。编辑器里的"全局覆盖"只是批量改写当前脚本步骤的快捷操作，
+ * 不是运行时覆盖层。
  */
 
 /** 快捷档位：0 / 0.1 / 0.3 / 0.5 / 1 秒，供每条步骤行快速套用。 */
@@ -33,7 +34,7 @@ fun formatDelayMs(ms: Long): String {
     return if (safe % 1000L == 0L) "${safe / 1000L} 秒" else "${safe / 1000.0} 秒"
 }
 
-/** 改写单步延迟，保留步骤 id、坐标、时长与按键映射，列表 key 与展开态不会丢。 */
+/** 改写单步延迟，保留步骤 id、坐标、时长，列表 key 与展开态不会丢。 */
 fun MacroStep.withDelayMs(ms: Long): MacroStep {
     val safe = ms.coerceIn(0L, MAX_DELAY_MS)
     return when (this) {

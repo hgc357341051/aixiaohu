@@ -3,7 +3,6 @@ package com.aixiaohuadb.service
 import com.aixiaohuadb.exec.ExecStep
 import com.aixiaohuadb.exec.GesturePoint
 import com.aixiaohuadb.exec.GesturePointer
-import com.aixiaohuadb.exec.MacroKeyTrigger
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -53,7 +52,7 @@ class OverlayCodecTest {
             steps = listOf(
                 ExecStep.Tap(900, 2100, delayAfterMs = 120L),
                 ExecStep.Swipe(100, 200, 760, 1750, durationMs = 420, delayAfterMs = 80L),
-                ExecStep.Wait(300L),
+                ExecStep.Wait(300L, delayAfterMs = 90L),
                 ExecStep.Tap(760, 1750),
                 ExecStep.Verify("ignored"),
             ),
@@ -66,7 +65,7 @@ class OverlayCodecTest {
             listOf(
                 ExecStep.Tap(900, 2100, delayAfterMs = 120L),
                 ExecStep.Swipe(100, 200, 760, 1750, durationMs = 420, delayAfterMs = 80L),
-                ExecStep.Wait(300L),
+                ExecStep.Wait(300L, delayAfterMs = 90L),
                 ExecStep.Tap(760, 1750),
             ),
             decoded.steps,
@@ -74,19 +73,23 @@ class OverlayCodecTest {
     }
 
     @Test
-    fun `macros roundtrip preserves per step key trigger`() {
+    fun `macros roundtrip preserves enabled flag and step delay only`() {
         val macro = MacroConfig(
             macroId = 3003,
             name = "映射",
+            enabled = false,
             steps = listOf(
-                ExecStep.Tap(100, 200, delayAfterMs = 300L, keyTrigger = MacroKeyTrigger.VOLUME_UP),
-                ExecStep.Tap(300, 400, delayAfterMs = 500L, keyTrigger = MacroKeyTrigger.DOUBLE_CLICK),
+                ExecStep.Tap(100, 200, delayAfterMs = 300L),
+                ExecStep.Tap(300, 400, delayAfterMs = 500L),
             ),
             createdAt = 1L,
         )
-        val decoded = OverlayCodec.decodeMacros(OverlayCodec.encodeMacros(listOf(macro))).single()
-        assertEquals(MacroKeyTrigger.VOLUME_UP, (decoded.steps[0] as ExecStep.Tap).keyTrigger)
-        assertEquals(MacroKeyTrigger.DOUBLE_CLICK, (decoded.steps[1] as ExecStep.Tap).keyTrigger)
+        val encoded = OverlayCodec.encodeMacros(listOf(macro))
+        // 旧格式每步带 key 字段；当前格式没有，也不能靠步骤携带按键映射。
+        assertTrue(!encoded.contains("none") && !encoded.contains("vol_up"))
+        val decoded = OverlayCodec.decodeMacros(encoded).single()
+        assertEquals(false, decoded.enabled)
+        assertEquals(macro.steps, decoded.steps)
     }
 
     @Test

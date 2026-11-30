@@ -355,6 +355,7 @@ class AppContainer(private val context: Context) {
     suspend fun executeMacro(macroId: Long): ExecResult {
         val macro = OverlayStore.macros.value.firstOrNull { it.macroId == macroId }
             ?: return ExecResult(false, "宏不存在")
+        if (!macro.enabled) return ExecResult(false, "宏已停用")
         // 每条步骤的 delayBeforeMs 已随宏保存并映射到 ExecStep.delayAfterMs，
         // 回放时不再套用全局覆盖，避免一条宏改延迟影响其它宏。
         return executeManual(MacroResolver.buildCommandAction(macro))
@@ -391,7 +392,7 @@ class AppContainer(private val context: Context) {
         actionFor = { slot ->
             macroBindingStore.bindings.value
                 .firstOrNull { it.slot == slot && it.enabled }
-                ?.let { binding -> OverlayStore.macros.value.firstOrNull { it.macroId == binding.macroId } }
+                ?.let { binding -> OverlayStore.macros.value.firstOrNull { it.macroId == binding.macroId && it.enabled } }
                 ?.let(MacroResolver::buildCommandAction)
         },
         isAllowed = {

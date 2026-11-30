@@ -26,7 +26,7 @@ class MappingViewModel : ViewModel() {
                     "MultiGesture(${step.pointers.size}指, ${step.durationMs}ms, " +
                         "delayAfterMs=${step.delayAfterMs})\n",
                 )
-                is ExecStep.Wait -> sb.append("Wait(ms=${step.ms})  # 显式等待\n")
+                is ExecStep.Wait -> sb.append("Wait(ms=${step.ms}, delayAfterMs=${step.delayAfterMs})  # 显式等待\n")
                 is ExecStep.Verify -> sb.append("# verify ${step.key}\n")
             }
         }

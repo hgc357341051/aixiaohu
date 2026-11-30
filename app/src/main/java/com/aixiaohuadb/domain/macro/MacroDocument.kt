@@ -3,7 +3,6 @@ package com.aixiaohuadb.domain.macro
 import com.aixiaohuadb.exec.ExecStep
 import com.aixiaohuadb.exec.GesturePoint
 import com.aixiaohuadb.exec.GesturePointer
-import com.aixiaohuadb.exec.MacroKeyTrigger
 import java.util.UUID
 
 /** 录制时的物理屏幕参数；仅用于诊断与坐标兜底，回放不以它为准。 */
@@ -26,8 +25,6 @@ sealed interface MacroStep {
     val id: String
     /** 本步开始前等待；录制时由两次操作的抬手间隔得到。 */
     val delayBeforeMs: Long
-    /** 本步独立按键映射；默认不映射，不写全局配置。 */
-    val keyTrigger: MacroKeyTrigger
 
     data class Tap(
         override val id: String = newId(),
@@ -35,7 +32,6 @@ sealed interface MacroStep {
         val x: Float,
         val y: Float,
         val durationMs: Int = DEFAULT_TAP_MS,
-        override val keyTrigger: MacroKeyTrigger = MacroKeyTrigger.NONE,
     ) : MacroStep
 
     data class Swipe(
@@ -43,7 +39,6 @@ sealed interface MacroStep {
         override val delayBeforeMs: Long = 0L,
         val points: List<NormPoint>,
         val durationMs: Int = DEFAULT_SWIPE_MS,
-        override val keyTrigger: MacroKeyTrigger = MacroKeyTrigger.NONE,
     ) : MacroStep {
         val start: NormPoint get() = points.firstOrNull() ?: NormPoint(0.5f, 0.5f)
         val end: NormPoint get() = points.lastOrNull() ?: start
@@ -55,14 +50,12 @@ sealed interface MacroStep {
         val x: Float,
         val y: Float,
         val durationMs: Int = DEFAULT_LONG_PRESS_MS,
-        override val keyTrigger: MacroKeyTrigger = MacroKeyTrigger.NONE,
     ) : MacroStep
 
     data class Wait(
         override val id: String = newId(),
         override val delayBeforeMs: Long = 0L,
         val waitMs: Long = 500L,
-        override val keyTrigger: MacroKeyTrigger = MacroKeyTrigger.NONE,
     ) : MacroStep
 
     companion object {
@@ -86,6 +79,8 @@ data class MacroDocument(
     val name: String,
     val createdAt: Long,
     val updatedAt: Long,
+    /** 宏总开关；停用后手动按钮、语音绑定与按键映射都不触发。 */
+    val enabled: Boolean = true,
     val screen: ScreenSpec,
     val steps: List<MacroStep>,
 ) {
@@ -106,7 +101,7 @@ data class MacroDocument(
         copy(steps = steps, updatedAt = System.currentTimeMillis())
 
     companion object {
-        const val VERSION = 2
+        const val VERSION = 3
 
         fun empty(name: String, screen: ScreenSpec): MacroDocument {
             val now = System.currentTimeMillis()
@@ -133,63 +128,53 @@ object MacroAdapter {
 
     fun toExecSteps(doc: MacroDocument): List<ExecStep> = toExecSteps(doc.steps)
 
-    fun toExecSteps(steps: List<MacroStep>): List<ExecStep> {
-        val out = ArrayList<ExecStep>(steps.size)
-        steps.forEachIndexed { index, step ->
-            // 首步的 delayBeforeMs 来自"点录制 → 切到游戏 → 第一次操作"的准备间隔，
-            // 不是玩家想重现的操作节奏。过去把它前置成显式 ExecStep.Wait，
-            // 回填编辑器后变成"一次点击 = Wait + Tap 两步"，即用户报告的重复步骤。
-            // 这里首步延迟直接丢弃；后续步骤照常映射为步后延迟。
-            // 注意：玩家在编辑器里显式插入的 MacroStep.Wait 仍走下面的 Wait 分支，不受影响。
-            val delayAfter = if (index == 0) 0L else step.delayBeforeMs
-            out += when (step) {
-                is MacroStep.Tap -> ExecStep.Tap(
-                    x = baseX(step.x),
-                    y = baseY(step.y),
-                    key = "tap",
+    fun toExecSteps(steps: List<MacroStep>): List<ExecStep> = steps.map { step ->
+        // 每个编辑器步骤的 delayBeforeMs 都映射到对应 ExecStep.delayAfterMs，
+        // 所以"当前脚本全局延迟覆盖"对首步同样生效；Wait 仍保持独立等待语义。
+        val delayAfter = step.delayBeforeMs
+        when (step) {
+            is MacroStep.Tap -> ExecStep.Tap(
+                x = baseX(step.x),
+                y = baseY(step.y),
+                key = "tap",
+                delayAfterMs = delayAfter,
+            )
+
+            is MacroStep.Swipe -> {
+                val from = basePoint(step.start)
+                val to = basePoint(step.end)
+                ExecStep.Swipe(
+                    fromX = from.first,
+                    fromY = from.second,
+                    toX = to.first,
+                    toY = to.second,
+                    durationMs = step.durationMs.coerceIn(
+                        MacroStep.MIN_DURATION_MS,
+                        MacroStep.MAX_DURATION_MS,
+                    ),
                     delayAfterMs = delayAfter,
-                    keyTrigger = step.keyTrigger,
                 )
-
-                is MacroStep.Swipe -> {
-                    val from = basePoint(step.start)
-                    val to = basePoint(step.end)
-                    ExecStep.Swipe(
-                        fromX = from.first,
-                        fromY = from.second,
-                        toX = to.first,
-                        toY = to.second,
-                        durationMs = step.durationMs.coerceIn(
-                            MacroStep.MIN_DURATION_MS,
-                            MacroStep.MAX_DURATION_MS,
-                        ),
-                        delayAfterMs = delayAfter,
-                        keyTrigger = step.keyTrigger,
-                    )
-                }
-
-                is MacroStep.LongPress -> {
-                    // 执行链没有独立长按动作：用 1px、长时长的 swipe 表达，
-                    // ADB 与无障碍两条链路都能落到同一个物理行为。
-                    val (x, y) = basePoint(NormPoint.of(step.x, step.y))
-                    ExecStep.Swipe(
-                        fromX = x,
-                        fromY = y,
-                        toX = (x + 1).coerceAtMost(BASE_WIDTH - 1),
-                        toY = y,
-                        durationMs = step.durationMs.coerceIn(
-                            MacroStep.MIN_DURATION_MS,
-                            MacroStep.MAX_DURATION_MS,
-                        ),
-                        delayAfterMs = delayAfter,
-                        keyTrigger = step.keyTrigger,
-                    )
-                }
-
-                is MacroStep.Wait -> ExecStep.Wait(step.waitMs, step.keyTrigger)
             }
+
+            is MacroStep.LongPress -> {
+                // 执行链没有独立长按动作：用 1px、长时长的 swipe 表达，
+                // ADB 与无障碍两条链路都能落到同一个物理行为。
+                val (x, y) = basePoint(NormPoint.of(step.x, step.y))
+                ExecStep.Swipe(
+                    fromX = x,
+                    fromY = y,
+                    toX = (x + 1).coerceAtMost(BASE_WIDTH - 1),
+                    toY = y,
+                    durationMs = step.durationMs.coerceIn(
+                        MacroStep.MIN_DURATION_MS,
+                        MacroStep.MAX_DURATION_MS,
+                    ),
+                    delayAfterMs = delayAfter,
+                )
+            }
+
+            is MacroStep.Wait -> ExecStep.Wait(step.waitMs, delayAfterMs = delayAfter)
         }
-        return out
     }
 
     /** 录制/执行步骤 → 强类型文档步骤，供编辑器继续修改。 */
@@ -199,7 +184,6 @@ object MacroAdapter {
                 x = unitX(step.x),
                 y = unitY(step.y),
                 delayBeforeMs = step.delayAfterMs,
-                keyTrigger = step.keyTrigger,
             )
 
             is ExecStep.Swipe -> MacroStep.Swipe(
@@ -212,7 +196,6 @@ object MacroAdapter {
                     MacroStep.MAX_DURATION_MS,
                 ),
                 delayBeforeMs = step.delayAfterMs,
-                keyTrigger = step.keyTrigger,
             )
 
             is ExecStep.MultiGesture -> step.pointers.firstOrNull()?.let { pointer ->
@@ -225,11 +208,13 @@ object MacroAdapter {
                         MacroStep.MAX_DURATION_MS,
                     ),
                     delayBeforeMs = step.delayAfterMs,
-                    keyTrigger = step.keyTrigger,
                 )
             }
 
-            is ExecStep.Wait -> MacroStep.Wait(waitMs = step.ms, keyTrigger = step.keyTrigger)
+            is ExecStep.Wait -> MacroStep.Wait(
+                waitMs = step.ms,
+                delayBeforeMs = step.delayAfterMs,
+            )
 
             is ExecStep.Verify -> null
         }

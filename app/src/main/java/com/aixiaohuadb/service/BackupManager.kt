@@ -19,6 +19,8 @@ data class BackupExportInfo(
     val name: String,
     val path: String,
     val counts: BackupCounts,
+    /** SAF「选位置导出」时为该 content Uri；内部目录导出为空。 */
+    val uri: String? = null,
 )
 
 data class BackupImportInfo(
@@ -44,6 +46,20 @@ object BackupManager {
             ok = true,
             message = "已导出 ${info.counts.macros} 个宏、${info.counts.widgets} 个按钮",
             exports = listOf(info),
+        )
+    }
+
+    /** 用户在系统「保存到」界面选定 Uri 后写出整包；与内部目录导出共用同一份编码。 */
+    suspend fun exportToUri(context: Context, uri: Uri): BackupOperationResult = safeCall("导出") {
+        val appContext = context.applicationContext
+        val (text, counts) = encodeBackup(appContext)
+        BackupAccess.writeToUri(appContext, uri, text)
+        val name = uri.lastPathSegment ?: "backup.json"
+        Diagnostics.record("backup", "export_uri_ok", "widgets=${counts.widgets} macros=${counts.macros}")
+        BackupOperationResult(
+            ok = true,
+            message = "已导出 ${counts.macros} 个宏、${counts.widgets} 个按钮到所选位置",
+            exports = listOf(BackupExportInfo(name = name, path = "", counts = counts, uri = uri.toString())),
         )
     }
 
@@ -159,19 +175,21 @@ object BackupManager {
         }
 
     private fun exportInternal(context: Context): BackupExportInfo {
+        val (text, counts) = encodeBackup(context)
+        val name = "backup-${stamp()}.json"
+        val target = File(BackupAccess.exportDir(context), name)
+        BackupAccess.writeAtomic(target, text)
+        return BackupExportInfo(name = name, path = target.absolutePath, counts = counts)
+    }
+
+    /** 整包编码唯一真源：内部落盘与选位置导出共用，保证格式与 checksum 完全一致。 */
+    private fun encodeBackup(context: Context): Pair<String, BackupCounts> {
         val snapshot = OverlayStore.snapshotForBackup()
         val device = listOf(Build.MANUFACTURER, Build.MODEL)
             .filter { it.isNotBlank() }
             .joinToString("/")
         val text = OverlayBackupCodec.encode(snapshot, System.currentTimeMillis(), device)
-        val name = "backup-${stamp()}.json"
-        val target = File(BackupAccess.exportDir(context), name)
-        BackupAccess.writeAtomic(target, text)
-        return BackupExportInfo(
-            name = name,
-            path = target.absolutePath,
-            counts = BackupCounts(snapshot.widgets.size, snapshot.macros.size),
-        )
+        return text to BackupCounts(snapshot.widgets.size, snapshot.macros.size)
     }
 
     private suspend fun applySnapshot(context: Context, snapshot: OverlayBackupSnapshot) {

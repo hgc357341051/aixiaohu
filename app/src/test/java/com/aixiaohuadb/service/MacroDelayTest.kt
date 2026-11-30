@@ -4,10 +4,11 @@ import com.aixiaohuadb.domain.macro.MacroCodec
 import com.aixiaohuadb.domain.macro.MacroDocument
 import com.aixiaohuadb.domain.macro.MacroStep
 import com.aixiaohuadb.domain.macro.ScreenSpec
+import com.aixiaohuadb.exec.MacroKeyBindings
 import com.aixiaohuadb.exec.MacroKeyTrigger
 import com.aixiaohuadb.exec.MAX_DELAY_MS
-import com.aixiaohuadb.exec.withKeyTrigger
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -38,35 +39,59 @@ class MacroDelayTest {
     }
 
     @Test
-    fun `key trigger stays on its own step after delay edit`() {
-        val step = MacroStep.Tap(x = 0.2f, y = 0.3f).withKeyTrigger(MacroKeyTrigger.VOLUME_UP)
+    fun `delay edit preserves step identity and coordinates`() {
+        val step = MacroStep.Tap(id = "fixed", x = 0.2f, y = 0.3f)
         val edited = step.withDelayMs(300L)
-        assertEquals(MacroKeyTrigger.VOLUME_UP, edited.keyTrigger)
+        assertEquals("fixed", edited.id)
+        assertEquals(300L, edited.delayBeforeMs)
+        assertEquals(0.2f, (edited as MacroStep.Tap).x)
     }
 
     @Test
-    fun `macro codec roundtrips per step delay and trigger`() {
+    fun `macro codec roundtrips per step delay and enabled flag`() {
+        val doc = MacroDocument(
+            id = "m1",
+            name = "测试",
+            createdAt = 0L,
+            updatedAt = 0L,
+            enabled = false,
+            screen = ScreenSpec(1080, 2340, 0),
+            steps = listOf(
+                MacroStep.Tap(x = 0.2f, y = 0.3f, delayBeforeMs = 150L),
+                MacroStep.Wait(waitMs = 200L, delayBeforeMs = 80L),
+            ),
+        )
+        val decoded = MacroCodec.decode(MacroCodec.encode(doc))
+        assertEquals(doc, decoded)
+        assertEquals(150L, decoded.steps[0].delayBeforeMs)
+        assertEquals(80L, decoded.steps[1].delayBeforeMs)
+        assertFalse(decoded.enabled)
+    }
+
+    @Test
+    fun `macro codec rejects step level key field`() {
         val doc = MacroDocument(
             id = "m1",
             name = "测试",
             createdAt = 0L,
             updatedAt = 0L,
             screen = ScreenSpec(1080, 2340, 0),
-            steps = listOf(
-                MacroStep.Tap(x = 0.2f, y = 0.3f, delayBeforeMs = 150L, keyTrigger = MacroKeyTrigger.VOLUME_DOWN),
-                MacroStep.Wait(waitMs = 200L, keyTrigger = MacroKeyTrigger.DOUBLE_CLICK),
-            ),
+            steps = listOf(MacroStep.Tap(x = 0.2f, y = 0.3f)),
         )
-        val decoded = MacroCodec.decode(MacroCodec.encode(doc))
-        assertEquals(150L, decoded.steps[0].delayBeforeMs)
-        assertEquals(MacroKeyTrigger.VOLUME_DOWN, decoded.steps[0].keyTrigger)
-        assertEquals(MacroKeyTrigger.DOUBLE_CLICK, decoded.steps[1].keyTrigger)
+        val legacy = MacroCodec.encode(doc).replace("\"dur\"", "\"key\":\"none\",\"dur\"")
+        assertTrue(runCatching { MacroCodec.decode(legacy) }.isFailure)
     }
 
     @Test
-    fun `unknown trigger is rejected`() {
-        assertEquals(null, MacroKeyTrigger.fromStorageOrNull("bad"))
-        assertEquals(null, MacroKeyTrigger.fromStorageOrNull(null))
-        assertTrue(runCatching { MacroKeyTrigger.fromStorage("bad") }.exceptionOrNull() != null)
+    fun `macro bindings are macro level and strictly decoded`() {
+        val bindings = MacroKeyBindings.EMPTY
+            .with(MacroKeyTrigger.VOLUME_UP, 1001L)
+            .with(MacroKeyTrigger.DOUBLE_CLICK, 1002L)
+        assertEquals(bindings, MacroKeyBindings.decode(bindings.encode()))
+        assertEquals(1001L, bindings.target(MacroKeyTrigger.VOLUME_UP))
+        assertNull(bindings.target(MacroKeyTrigger.VOLUME_DOWN))
+        assertTrue(runCatching { MacroKeyBindings.decode("vol_up=1001;vol_up=1002") }.isFailure)
+        assertTrue(runCatching { MacroKeyBindings.decode("none=1001") }.isFailure)
+        assertTrue(runCatching { MacroKeyBindings.decode("vol_up=12") }.isFailure)
     }
 }

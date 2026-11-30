@@ -89,7 +89,10 @@ class AccessibilityExecutor(
                     executed += "swipe($fx,$fy→$tx,$ty)"
                     delay(step.delayAfterMs.clampDelayMs())
                 }
-                is ExecStep.Wait -> delay(step.ms.clampDelayMs())
+                is ExecStep.Wait -> {
+                    delay(step.ms.clampDelayMs())
+                    delay(step.delayAfterMs.clampDelayMs())
+                }
                 is ExecStep.Verify -> executed += "verify:${step.key}"
             }
         }

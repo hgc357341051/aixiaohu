@@ -2,6 +2,7 @@ package com.aixiaohuadb.service
 
 import com.aixiaohuadb.domain.macro.Json
 import com.aixiaohuadb.domain.macro.JsonValue
+import com.aixiaohuadb.exec.MacroKeyBindings
 import java.security.MessageDigest
 
 /** 导入包校验失败：调用方必须把错误回执给 UI，不允许半量导入。 */
@@ -12,6 +13,7 @@ data class OverlayBackupSnapshot(
     val widgets: List<OverlayWidget>,
     val ball: BallConfig,
     val macros: List<MacroConfig>,
+    val keyBindings: MacroKeyBindings,
     val controlMode: ControlMode,
     val overlayEnabled: Boolean,
 )
@@ -22,7 +24,7 @@ data class OverlayBackupSnapshot(
  */
 object OverlayBackupCodec {
     const val FORMAT = "voice-control-script-bundle"
-    const val SCHEMA_VERSION = 2
+    const val SCHEMA_VERSION = 3
 
     fun encode(
         snapshot: OverlayBackupSnapshot,
@@ -61,12 +63,13 @@ object OverlayBackupCodec {
         val payload = root["payload"] as? JsonValue.Obj
             ?: throw OverlayBackupException("备份缺少 payload")
         payload.rejectUnknown(
-            setOf("widgets", "ball", "macros", "controlMode", "overlayEnabled"),
+            setOf("widgets", "ball", "macros", "keyBindings", "controlMode", "overlayEnabled"),
         )
 
         val widgetsRaw = payload.string("widgets")
         val ballRaw = payload.string("ball")
         val macrosRaw = payload.string("macros")
+        val keyBindingsRaw = payload.string("keyBindings")
         val modeRaw = payload.string("controlMode")
         val enabled = payload.bool("overlayEnabled")
         val expectedChecksum = root.string("checksum").takeIf { it.isNotBlank() }
@@ -79,6 +82,8 @@ object OverlayBackupCodec {
                 .getOrElse { throw OverlayBackupException("悬浮球配置非法：${it.message}", it) },
             macros = runCatching { OverlayCodec.decodeMacros(macrosRaw) }
                 .getOrElse { throw OverlayBackupException("宏数据非法：${it.message}", it) },
+            keyBindings = runCatching { MacroKeyBindings.decode(keyBindingsRaw) }
+                .getOrElse { throw OverlayBackupException("按键绑定非法：${it.message}", it) },
             controlMode = runCatching { ControlMode.fromKey(modeRaw) }
                 .getOrElse { throw OverlayBackupException("控制模式非法：$modeRaw", it) },
             overlayEnabled = enabled,
@@ -106,6 +111,7 @@ object OverlayBackupCodec {
             OverlayCodec.encodeWidgets(snapshot.widgets),
             OverlayCodec.encodeBall(snapshot.ball),
             OverlayCodec.encodeMacros(snapshot.macros),
+            snapshot.keyBindings.encode(),
             snapshot.controlMode.name,
             snapshot.overlayEnabled.toString(),
         ).joinToString("\n")
@@ -117,6 +123,7 @@ object OverlayBackupCodec {
         "widgets" to JsonValue.Str(OverlayCodec.encodeWidgets(snapshot.widgets)),
         "ball" to JsonValue.Str(OverlayCodec.encodeBall(snapshot.ball)),
         "macros" to JsonValue.Str(OverlayCodec.encodeMacros(snapshot.macros)),
+        "keyBindings" to JsonValue.Str(snapshot.keyBindings.encode()),
         "controlMode" to JsonValue.Str(snapshot.controlMode.name),
         "overlayEnabled" to JsonValue.Bool(snapshot.overlayEnabled),
     ))
@@ -132,6 +139,11 @@ object OverlayBackupCodec {
             }
             if (macro.steps.size > MacroConfig.MAX_STEPS) {
                 throw OverlayBackupException("宏 ${macro.macroId} 步数超过上限")
+            }
+        }
+        snapshot.keyBindings.targets.forEach { (trigger, macroId) ->
+            if (macroId !in macroIds) {
+                throw OverlayBackupException("按键 ${trigger.storageKey} 引用了不存在的宏：$macroId")
             }
         }
         val widgetIds = mutableSetOf<String>()

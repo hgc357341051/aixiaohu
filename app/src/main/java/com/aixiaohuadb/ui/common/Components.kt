@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -104,8 +105,10 @@ fun ScreenFrame(
     subtitle: String? = null,
     showBack: Boolean = false,
     onBack: () -> Unit = {},
+    actions: @Composable RowScope.() -> Unit = {},
     activeTab: String = "",
     onTab: (String) -> Unit = {},
+    bottomBar: @Composable () -> Unit = {},
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Column(
@@ -135,6 +138,7 @@ fun ScreenFrame(
                     }
                 }
             },
+            actions = actions,
             colors = TopAppBarDefaults.topAppBarColors(
                 containerColor = MaterialTheme.colorScheme.surface,
                 titleContentColor = MaterialTheme.colorScheme.onSurface,
@@ -148,6 +152,7 @@ fun ScreenFrame(
                 .padding(Spacing.screenPadding),
             content = content,
         )
+        bottomBar()
         TabBar(activeTab = activeTab, onTab = onTab)
     }
 }
@@ -303,6 +308,8 @@ fun ConfirmDialog(
     title: String,
     text: String,
     confirmLabel: String = "确认退出",
+    /** 删除类操作用危险色；保存/覆盖类操作用主色，避免用户把两种后果混淆。 */
+    danger: Boolean = true,
     onCancel: () -> Unit,
     onConfirm: () -> Unit,
 ) {
@@ -313,7 +320,14 @@ fun ConfirmDialog(
         title = { Text(title, style = MaterialTheme.typography.titleMedium) },
         text = { Text(text, style = MaterialTheme.typography.bodySmall) },
         confirmButton = {
-            Button(onClick = onConfirm, colors = ButtonDefaults.buttonColors(containerColor = DangerBg, contentColor = Danger), shape = ButtonShape) {
+            Button(
+                onClick = onConfirm,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (danger) DangerBg else Brand,
+                    contentColor = if (danger) Danger else OnBrand,
+                ),
+                shape = ButtonShape,
+            ) {
                 Text(confirmLabel)
             }
         },

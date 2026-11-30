@@ -52,6 +52,7 @@ data class MacroConfig(
     val macroId: Long,
     val name: String,
     val steps: List<ExecStep>,
+    val enabled: Boolean = true,
     val createdAt: Long = 0L,
 ) {
     companion object {
@@ -83,4 +84,8 @@ fun List<OverlayWidget>.withAllWidgetsLocked(locked: Boolean): List<OverlayWidge
 
 /** 从现有宏列表推下一个可用 macroId；空表返回 1000 */
 fun nextMacroId(macros: List<MacroConfig>): Long =
-    (macros.maxOfOrNull { it.macroId } ?: (MacroConfig.MACRO_ID_BASE - 1)) + 1
+    nextMacroId(macros.map { it.macroId }.toSet())
+
+/** 导入时按已占用 id 集合分配新 id，避免多个备份包互相覆盖。 */
+fun nextMacroId(usedIds: Set<Long>): Long =
+    (usedIds.maxOrNull() ?: (MacroConfig.MACRO_ID_BASE - 1)) + 1

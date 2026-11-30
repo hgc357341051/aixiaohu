@@ -8,7 +8,6 @@ import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
 import com.aixiaohuadb.App
-import com.aixiaohuadb.exec.CommandAction
 import com.aixiaohuadb.exec.GesturePlanner
 import com.aixiaohuadb.exec.GesturePoint
 import com.aixiaohuadb.exec.GesturePointer
@@ -79,18 +78,18 @@ class VoiceAccessibilityService : AccessibilityService(), GestureSink {
             KeyEvent.KEYCODE_HEADSETHOOK -> mediaClickTrigger()
             else -> null
         } ?: return false
-        if (!OverlayStore.hasKeyTrigger(trigger)) return false
+        if (!OverlayStore.hasKeyBinding(trigger)) return false
         fireKeyTrigger(trigger)
         return true
     }
 
     /** 仅消费用户显式配置过的按键；未映射按键继续交给系统处理。 */
     private fun hasTriggerForCode(code: Int): Boolean = when (code) {
-        KeyEvent.KEYCODE_VOLUME_UP -> OverlayStore.hasKeyTrigger(MacroKeyTrigger.VOLUME_UP)
-        KeyEvent.KEYCODE_VOLUME_DOWN -> OverlayStore.hasKeyTrigger(MacroKeyTrigger.VOLUME_DOWN)
+        KeyEvent.KEYCODE_VOLUME_UP -> OverlayStore.hasKeyBinding(MacroKeyTrigger.VOLUME_UP)
+        KeyEvent.KEYCODE_VOLUME_DOWN -> OverlayStore.hasKeyBinding(MacroKeyTrigger.VOLUME_DOWN)
         KeyEvent.KEYCODE_HEADSETHOOK ->
-            OverlayStore.hasKeyTrigger(MacroKeyTrigger.SINGLE_CLICK) ||
-                OverlayStore.hasKeyTrigger(MacroKeyTrigger.DOUBLE_CLICK)
+            OverlayStore.hasKeyBinding(MacroKeyTrigger.SINGLE_CLICK) ||
+                OverlayStore.hasKeyBinding(MacroKeyTrigger.DOUBLE_CLICK)
         else -> false
     }
 
@@ -99,9 +98,9 @@ class VoiceAccessibilityService : AccessibilityService(), GestureSink {
      * 只配置了单击时每次按下都触发单击，避免给单击引入等待延迟。
      */
     private fun mediaClickTrigger(): MacroKeyTrigger? {
-        val hasDouble = OverlayStore.hasKeyTrigger(MacroKeyTrigger.DOUBLE_CLICK)
+        val hasDouble = OverlayStore.hasKeyBinding(MacroKeyTrigger.DOUBLE_CLICK)
         if (!hasDouble) {
-            return MacroKeyTrigger.SINGLE_CLICK.takeIf { OverlayStore.hasKeyTrigger(it) }
+            return MacroKeyTrigger.SINGLE_CLICK.takeIf { OverlayStore.hasKeyBinding(it) }
         }
         val now = SystemClock.uptimeMillis()
         val isDouble = now - lastMediaDownMs.getAndSet(now) <= DOUBLE_CLICK_WINDOW_MS
@@ -112,17 +111,16 @@ class VoiceAccessibilityService : AccessibilityService(), GestureSink {
         return null
     }
 
-    /** 同一触发器只执行第一条匹配指令；重复按下期间拒绝重入，避免连点打乱连招。 */
+    /**
+     * 同一触发器执行绑定的整条宏；重复按下期间拒绝重入，避免连点打乱连招。
+     * 宏被删除/停用视为未绑定，系统原按键行为会被交还。
+     */
     private fun fireKeyTrigger(trigger: MacroKeyTrigger) {
         if (!keyExecuting.compareAndSet(false, true)) return
         keyScope.launch {
             try {
-                val (macro, step) = OverlayStore.findKeyTriggerStep(trigger) ?: return@launch
-                val action = CommandAction(
-                    commandId = 2000 + macro.macroId.toInt() + trigger.ordinal,
-                    name = "${macro.name} · ${trigger.label}",
-                    steps = listOf(step),
-                )
+                val macro = OverlayStore.targetMacroFor(trigger) ?: return@launch
+                val action = MacroResolver.buildCommandAction(macro)
                 (application as App).container.executeManual(action)
             } finally {
                 keyExecuting.set(false)

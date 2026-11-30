@@ -4,7 +4,6 @@ import com.aixiaohuadb.adb.CommandValidator
 import com.aixiaohuadb.exec.ExecStep
 import com.aixiaohuadb.exec.GesturePoint
 import com.aixiaohuadb.exec.GesturePointer
-import com.aixiaohuadb.exec.MacroKeyTrigger
 import com.aixiaohuadb.exec.clampDelayMs
 import com.aixiaohuadb.exec.clampMultiTouchDurationMs
 import java.util.Base64
@@ -12,8 +11,9 @@ import java.util.Base64
 /**
  * 悬浮配置编解码（纯 Kotlin，可单测）。
  * 记录分隔 ';'，字段分隔 '|'，label/steps 分隔 ':'；label 写入前 sanitize。
- * 宏步骤只接受当前格式：t{x},{y},{delay},{key} / s{fx},{fy},{tx},{ty},{dur},{delay},{key} /
- * w{ms},{key} / g{base64url(payload)}。Verify 不持久化。
+ * 宏步骤只接受当前格式：t{x},{y},{delay} / s{fx},{fy},{tx},{ty},{dur},{delay} /
+ * w{ms},{delay} / g{base64url(payload)}。按键映射只存在宏级绑定表，不写进步骤。
+ * Verify 不持久化。
  * 项目未发布，旧格式、旧 DataStore key、旧固定指令按钮均不兼容。
  */
 /** 当前格式解析失败：整包拒绝，不跳过坏记录、不向旧格式降级。 */
@@ -121,15 +121,19 @@ object OverlayCodec {
     fun encodeMacros(list: List<MacroConfig>): String = list.joinToString(SEP_ITEM) { m ->
         val steps = m.steps.joinToString(SEP_STEP) { s ->
             when (s) {
-                is ExecStep.Tap -> "t${s.x},${s.y},${clampDelay(s.delayAfterMs)},${s.keyTrigger.storageKey}"
+                is ExecStep.Tap -> "t${s.x},${s.y},${clampDelay(s.delayAfterMs)}"
                 is ExecStep.Swipe -> "s${s.fromX},${s.fromY},${s.toX},${s.toY}," +
-                    "${clampDuration(s.durationMs)},${clampDelay(s.delayAfterMs)},${s.keyTrigger.storageKey}"
+                    "${clampDuration(s.durationMs)},${clampDelay(s.delayAfterMs)}"
                 is ExecStep.MultiGesture -> "g${encodeMultiGesture(s)}"
-                is ExecStep.Wait -> "w${clampDelay(s.ms)},${s.keyTrigger.storageKey}"
+                is ExecStep.Wait -> "w${clampDelay(s.ms)},${clampDelay(s.delayAfterMs)}"
                 is ExecStep.Verify -> ""
             }
         }.trim(SEP_STEP.single())
-        "${m.macroId}$SEP_FIELD${sanitizeLabel(m.name)}$SEP_LABEL$steps"
+        listOf(
+            m.macroId.toString(),
+            if (m.enabled) "1" else "0",
+            sanitizeLabel(m.name),
+        ).joinToString(SEP_FIELD) + SEP_LABEL + steps
     }
 
     fun decodeMacros(raw: String): List<MacroConfig> {
@@ -141,16 +145,18 @@ object OverlayCodec {
                 throw OverlayCodecException("第 ${index + 1} 个宏记录缺少 steps 分隔符")
             }
             val head = rec.substring(0, idx).split(SEP_FIELD)
-            if (head.size != 2) {
+            if (head.size != 3) {
                 throw OverlayCodecException("第 ${index + 1} 个宏记录字段数非法")
             }
             runCatching {
                 val macroId = head[0].toLong()
                 require(macroId >= MacroConfig.MACRO_ID_BASE) { "宏 id 非法" }
                 require(ids.add(macroId)) { "宏 id 重复：$macroId" }
+                require(head[1] == "0" || head[1] == "1") { "enabled 必须为 0 或 1" }
                 MacroConfig(
                     macroId = macroId,
-                    name = head[1].ifEmpty { "宏" },
+                    name = head[2].ifEmpty { "宏" },
+                    enabled = head[1] == "1",
                     steps = parseSteps(rec.substring(idx + 1)),
                 )
             }.getOrElse { throw OverlayCodecException("第 ${index + 1} 个宏记录非法：${rec.take(40)}", it) }
@@ -181,7 +187,6 @@ object OverlayCodec {
             step.panelMaxX.coerceAtLeast(0).toString(),
             step.panelMaxY.coerceAtLeast(0).toString(),
             b64Encode(step.devicePath),
-            step.keyTrigger.storageKey,
         ).joinToString(",")
         return b64Encode("$header|$pointerPart")
     }
@@ -190,14 +195,13 @@ object OverlayCodec {
         val decoded = b64Decode(payload)
         val parts = decoded.split('|', limit = 2)
         val header = parts.first().split(',')
-        require(header.size == 7) { "bad header" }
+        require(header.size == 6) { "bad header" }
         val duration = header[0].toInt().clampMultiTouchDurationMs()
         val delay = header[1].toLong().let(::clampDelay)
         val rotation = header[2].toInt()
         val maxX = header[3].toInt().coerceAtLeast(0)
         val maxY = header[4].toInt().coerceAtLeast(0)
         val devicePath = b64Decode(header[5])
-        val keyTrigger = MacroKeyTrigger.fromStorage(header[6])
         val pointers = parts.getOrNull(1).orEmpty()
             .split(';')
             .mapNotNull { pointerToken ->
@@ -221,7 +225,6 @@ object OverlayCodec {
             panelMaxX = maxX,
             panelMaxY = maxY,
             rotation = rotation,
-            keyTrigger = keyTrigger,
         )
     }.getOrElse { throw OverlayCodecException("多指步骤非法", it) }
 
@@ -237,23 +240,22 @@ object OverlayCodec {
                 val p = token.substring(1).split(",")
                 require(p.size == 2) { "bad wait" }
                 ExecStep.Wait(
-                    p[0].toLong().let(::clampDelay),
-                    MacroKeyTrigger.fromStorage(p[1]),
+                    ms = p[0].toLong().let(::clampDelay),
+                    delayAfterMs = p[1].toLong().let(::clampDelay),
                 )
             }
             token.startsWith("t") -> {
                 val p = token.substring(1).split(",")
-                require(p.size == 4) { "bad tap" }
+                require(p.size == 3) { "bad tap" }
                 ExecStep.Tap(
                     x = p[0].toInt().coerceIn(0, CommandValidator.BASE_WIDTH),
                     y = p[1].toInt().coerceIn(0, CommandValidator.BASE_HEIGHT),
                     delayAfterMs = p[2].toLong().let(::clampDelay),
-                    keyTrigger = MacroKeyTrigger.fromStorage(p[3]),
                 )
             }
             token.startsWith("s") -> {
                 val p = token.substring(1).split(",")
-                require(p.size == 7) { "bad swipe" }
+                require(p.size == 6) { "bad swipe" }
                 ExecStep.Swipe(
                     fromX = p[0].toInt().coerceIn(0, CommandValidator.BASE_WIDTH),
                     fromY = p[1].toInt().coerceIn(0, CommandValidator.BASE_HEIGHT),
@@ -261,7 +263,6 @@ object OverlayCodec {
                     toY = p[3].toInt().coerceIn(0, CommandValidator.BASE_HEIGHT),
                     durationMs = p[4].toInt().let(::clampDuration),
                     delayAfterMs = p[5].toLong().let(::clampDelay),
-                    keyTrigger = MacroKeyTrigger.fromStorage(p[6]),
                 )
             }
             else -> throw IllegalArgumentException("unknown step token")

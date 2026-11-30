@@ -1,6 +1,7 @@
 package com.aixiaohuadb.ui.backup
 
 import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Row
@@ -42,10 +43,14 @@ fun BackupScreen(vm: BackupViewModel, onBack: () -> Unit, onTab: (String) -> Uni
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) vm.import(uris)
     }
+    // 「选位置导出」：系统保存到界面返回 content Uri，交给 VM 写出整包。
+    val saver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) vm.exportToUri(uri)
+    }
 
     ScreenFrame(
         title = "脚本备份",
-        subtitle = "App 内置 · 当前格式 v2",
+        subtitle = "App 内置 · 当前格式 v3",
         showBack = true,
         onBack = onBack,
         activeTab = "settings",
@@ -58,13 +63,17 @@ fun BackupScreen(vm: BackupViewModel, onBack: () -> Unit, onTab: (String) -> Uni
                 color = Muted,
             )
             Spacer(Modifier.height(Spacing.sm))
-            PrimaryButton(text = if (state.busy) "处理中…" else "导出当前脚本", onClick = vm::export, enabled = !state.busy)
+            PrimaryButton(
+                text = if (state.busy) "处理中…" else "导出（选位置）",
+                onClick = { saver.launch(suggestBackupName()) },
+                enabled = !state.busy,
+            )
             Spacer(Modifier.height(Spacing.xs))
             Row(modifier = Modifier.fillMaxWidth()) {
                 QuietButton(text = "批量导入备份文件", onClick = { picker.launch(arrayOf("application/json", "*/*")) }, enabled = !state.busy)
-                val exportPath = state.exportPath
-                if (exportPath != null) {
-                    QuietButton(text = "分享上次导出", onClick = { shareFile(context, exportPath) })
+                val shareUri = state.exportUri ?: state.exportPath
+                if (shareUri != null) {
+                    QuietButton(text = "分享上次导出", onClick = { shareFile(context, shareUri) })
                 }
             }
         }
@@ -137,14 +146,24 @@ private fun BackupField(
     )
 }
 
-private fun shareFile(context: android.content.Context, path: String) {
-    val file = File(path)
-    if (!file.exists()) return
-    val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+private fun suggestBackupName(): String {
+    val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(java.util.Date())
+    return "backup-$stamp.json"
+}
+
+/** [location] 为 content Uri（选位置导出）或绝对路径（旧内部导出），统一转成可分享 Uri。 */
+private fun shareFile(context: android.content.Context, location: String) {
+    val uri = if (location.startsWith("content://")) {
+        Uri.parse(location)
+    } else {
+        val file = File(location)
+        if (!file.exists()) return
+        FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+    }
     val intent = Intent(Intent.ACTION_SEND).apply {
         type = "application/json"
         putExtra(Intent.EXTRA_STREAM, uri)
-        putExtra(Intent.EXTRA_SUBJECT, file.name)
+        putExtra(Intent.EXTRA_SUBJECT, uri.lastPathSegment ?: "backup.json")
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
     runCatching {

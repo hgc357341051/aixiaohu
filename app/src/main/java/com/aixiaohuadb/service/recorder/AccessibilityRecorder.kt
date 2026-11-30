@@ -32,6 +32,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.hypot
 
 /**
@@ -64,6 +65,11 @@ class AccessibilityRecorder(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     /** 转发必须串行：两次手势交错会让 NOT_TOUCHABLE 窗口互相打断。 */
     private val forwardMutex = Mutex()
+    /**
+     * dispatchGesture 注入的手势会被录制层再次命中。窗口 flag 更新是异步的，
+     * 仅靠 FLAG_NOT_TOUCHABLE 会漏掉回灌手势，导致一次点击被重复记录甚至递归转发。
+     */
+    private val forwarding = ForwardingGuard()
 
     private var overlay: RecorderView? = null
     private var chip: View? = null
@@ -149,6 +155,7 @@ class AccessibilityRecorder(
     fun stop(): List<MacroStep> {
         if (!running) return steps.toList()
         running = false
+        forwarding.end()
         removeOverlay()
         removeChip()
         ticker?.cancel()
@@ -158,6 +165,7 @@ class AccessibilityRecorder(
 
     fun cancel() {
         running = false
+        forwarding.end()
         removeOverlay()
         removeChip()
         ticker?.cancel()
@@ -172,6 +180,8 @@ class AccessibilityRecorder(
 
     private fun handleGesture(gesture: RecordedGesture) {
         if (!running || paused) return
+        // 注入中的手势是转发回灌，不是用户新操作；既不记步骤，也绝不再转发一次。
+        if (forwarding.isActive()) return
 
         // 启动后 350ms 的窗口只用于"不把点新建宏本身录成一步"，
         // 但手势必须照常转发给游戏 —— 否则这段时间的点击被吞、游戏没反应。
@@ -268,6 +278,8 @@ class AccessibilityRecorder(
         if (pointers.isEmpty()) return
         val duration = (gesture.upAtMs - gesture.downAtMs).coerceIn(1L, 10_000L).toInt()
 
+        // 必须在 launch 之前同步置位：注入手势可能早于窗口 flag 更新到达录制层。
+        forwarding.begin()
         scope.launch {
             forwardMutex.withLock {
                 // 注入期间暂停/恢复也要串行：togglePause 若在锁外改 NOT_TOUCHABLE，
@@ -286,6 +298,8 @@ class AccessibilityRecorder(
                 } finally {
                     // 暂停期间不能恢复成可触摸，否则透传会被打断
                     setTouchable(!paused)
+                    // dispatchGesture 回调后注入事件已投递完毕，此时才允许记录下一次真实手势。
+                    forwarding.end()
                 }
             }
         }
@@ -566,6 +580,8 @@ class AccessibilityRecorder(
     ) : View(context) {
         private val pointers = LinkedHashMap<Int, PointerTrace>()
         private var downAtMs = 0L
+        /** ACTION_UP 与 ACTION_CANCEL 可能连续到达；一次手势只能入账一次。 */
+        private val emitOnce = GestureOnce()
 
         init {
             isClickable = true
@@ -578,6 +594,7 @@ class AccessibilityRecorder(
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     pointers.clear()
+                    emitOnce.reset()
                     downAtMs = now
                     startPointer(event, 0, now)
                 }
@@ -609,7 +626,7 @@ class AccessibilityRecorder(
                     finishPointer(event, 0, now)
                     // 其余手指若没有独立的 POINTER_UP，一律按本次抬手时间收尾
                     pointers.values.forEach { trace -> trace.upAtMs = now }
-                    if (pointers.isNotEmpty()) {
+                    if (emitOnce.consume() && pointers.isNotEmpty()) {
                         val primaryId = pointers.keys.first()
                         val gesture = RecordedGesture(
                             pointers = pointers.values.toList(),
@@ -625,7 +642,8 @@ class AccessibilityRecorder(
                 MotionEvent.ACTION_CANCEL -> {
                     // 系统取消（如多指中某指抬起触发）不要直接丢弃已采样手势，
                     // 冲刷成一次记录+转发，否则这段操作游戏收不到也不进宏。
-                    if (pointers.isNotEmpty()) {
+                    // UP/CANCEL 连续到达时只取先到的那一次，避免一次点击录成两步。
+                    if (emitOnce.consume() && pointers.isNotEmpty()) {
                         pointers.values.forEach { trace -> trace.upAtMs = now }
                         val primaryId = pointers.keys.first()
                         onGesture(
@@ -663,6 +681,39 @@ class AccessibilityRecorder(
             }
         }
     }
+}
+
+/** 一次按下手势只允许消费一次；UP 与 CANCEL 重复到达时第二个被丢弃。 */
+internal class GestureOnce {
+    private var consumed = false
+
+    fun reset() {
+        consumed = false
+    }
+
+    fun consume(): Boolean {
+        if (consumed) return false
+        consumed = true
+        return true
+    }
+}
+
+/**
+ * 转发窗口标记：dispatchGesture 的回灌手势必须被忽略。
+ * 窗口 flag 更新是异步的，单靠 FLAG_NOT_TOUCHABLE 会漏掉回灌事件。
+ */
+internal class ForwardingGuard {
+    private val active = AtomicBoolean(false)
+
+    fun begin() {
+        active.set(true)
+    }
+
+    fun end() {
+        active.set(false)
+    }
+
+    fun isActive(): Boolean = active.get()
 }
 
 /** 录制中的一次手势；多指时 [pointers] 有多个元素。 */

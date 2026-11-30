@@ -22,6 +22,8 @@ data class BackupUiState(
     val message: String = "",
     val details: List<BackupImportInfo> = emptyList(),
     val exportPath: String? = null,
+    /** 选位置导出返回的 content Uri；分享时优先用它，兼容旧内部文件路径。 */
+    val exportUri: String? = null,
     val config: WebDavConfig = WebDavConfig(),
 )
 
@@ -48,6 +50,9 @@ class BackupViewModel(private val context: Context) : ViewModel() {
 
     fun export() = runOperation("导出") { BackupManager.export(context) }
 
+    /** 用户选定保存位置后的整包导出。 */
+    fun exportToUri(uri: Uri) = runOperation("导出") { BackupManager.exportToUri(context, uri) }
+
     fun import(uris: List<Uri>) = runOperation("导入") { BackupManager.importFiles(context, uris) }
 
     fun webdavBackup() = runOperation("WebDAV 备份") { BackupManager.webdavBackup(context, _ui.value.config) }
@@ -64,12 +69,14 @@ class BackupViewModel(private val context: Context) : ViewModel() {
                 BackupOperationResult(ok = false, message = "${action}失败：${it.message ?: "未知错误"}")
             }
             _ui.update { current ->
+                val export = result.exports.firstOrNull()
                 current.copy(
                     busy = false,
                     ok = result.ok,
                     message = result.message,
                     details = result.imports,
-                    exportPath = result.exports.firstOrNull()?.path ?: current.exportPath,
+                    exportPath = export?.path?.takeIf { it.isNotBlank() } ?: current.exportPath,
+                    exportUri = export?.uri ?: current.exportUri,
                 )
             }
         }

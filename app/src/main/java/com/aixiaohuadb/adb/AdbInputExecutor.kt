@@ -42,7 +42,10 @@ class AdbInputExecutor(
         for (step in action.steps) {
             guard.ensureActive()
             when (step) {
-                is ExecStep.Wait -> delay(step.ms.clampDelayMs())
+                is ExecStep.Wait -> {
+                    delay(step.ms.clampDelayMs())
+                    delay(step.delayAfterMs.clampDelayMs())
+                }
                 is ExecStep.Verify -> Unit // 无真实校验通道，跳过（非点击命令）
                 is ExecStep.Tap -> {
                     val (x, y) = mapper.map(step.x, step.y, sw, sh)

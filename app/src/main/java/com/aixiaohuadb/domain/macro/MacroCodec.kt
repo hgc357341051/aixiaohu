@@ -1,7 +1,5 @@
 package com.aixiaohuadb.domain.macro
 
-import com.aixiaohuadb.exec.MacroKeyTrigger
-
 /** 编解码失败：调用方必须显式处理，不允许静默丢弃用户宏。 */
 class MacroCodecException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
@@ -21,6 +19,7 @@ object MacroCodec {
         "name" to JsonValue.Str(doc.name),
         "createdAt" to JsonValue.Num(doc.createdAt.toDouble()),
         "updatedAt" to JsonValue.Num(doc.updatedAt.toDouble()),
+        "enabled" to JsonValue.Bool(doc.enabled),
         "screen" to JsonValue.Obj(linkedMapOf(
             "w" to JsonValue.Num(doc.screen.width.toDouble()),
             "h" to JsonValue.Num(doc.screen.height.toDouble()),
@@ -31,6 +30,9 @@ object MacroCodec {
 
     fun decode(text: String): MacroDocument {
         val root = parseObject(text, "宏")
+        root.rejectUnknown(
+            setOf("schemaVersion", "id", "name", "createdAt", "updatedAt", "enabled", "screen", "steps"),
+        )
         val version = root.requiredInt("schemaVersion")
         if (version != MacroDocument.VERSION) {
             throw MacroCodecException(
@@ -43,6 +45,7 @@ object MacroCodec {
         val name = root.requiredString("name").takeIf { it.isNotBlank() }
             ?: throw MacroCodecException("宏缺少 name")
         val screenObj = root["screen"] as? JsonValue.Obj ?: throw MacroCodecException("宏缺少 screen")
+        screenObj.rejectUnknown(setOf("w", "h", "r"))
         val screen = ScreenSpec(
             width = screenObj.requiredInt("w"),
             height = screenObj.requiredInt("h"),
@@ -66,6 +69,7 @@ object MacroCodec {
             name = name,
             createdAt = root.requiredLong("createdAt"),
             updatedAt = root.requiredLong("updatedAt"),
+            enabled = root.requiredBool("enabled"),
             screen = screen,
             steps = steps,
         )
@@ -92,7 +96,6 @@ object MacroCodec {
             "t" to JsonValue.Str(TYPE_TAP),
             "id" to JsonValue.Str(step.id),
             "delay" to JsonValue.Num(step.delayBeforeMs.toDouble()),
-            "key" to JsonValue.Str(step.keyTrigger.storageKey),
             "x" to JsonValue.Num(step.x.toDouble()),
             "y" to JsonValue.Num(step.y.toDouble()),
             "dur" to JsonValue.Num(step.durationMs.toDouble()),
@@ -102,7 +105,6 @@ object MacroCodec {
             "t" to JsonValue.Str(TYPE_SWIPE),
             "id" to JsonValue.Str(step.id),
             "delay" to JsonValue.Num(step.delayBeforeMs.toDouble()),
-            "key" to JsonValue.Str(step.keyTrigger.storageKey),
             "pts" to JsonValue.Arr(step.points.map {
                 JsonValue.Arr(listOf(JsonValue.Num(it.x.toDouble()), JsonValue.Num(it.y.toDouble())))
             }),
@@ -113,7 +115,6 @@ object MacroCodec {
             "t" to JsonValue.Str(TYPE_LONG_PRESS),
             "id" to JsonValue.Str(step.id),
             "delay" to JsonValue.Num(step.delayBeforeMs.toDouble()),
-            "key" to JsonValue.Str(step.keyTrigger.storageKey),
             "x" to JsonValue.Num(step.x.toDouble()),
             "y" to JsonValue.Num(step.y.toDouble()),
             "dur" to JsonValue.Num(step.durationMs.toDouble()),
@@ -123,7 +124,6 @@ object MacroCodec {
             "t" to JsonValue.Str(TYPE_WAIT),
             "id" to JsonValue.Str(step.id),
             "delay" to JsonValue.Num(step.delayBeforeMs.toDouble()),
-            "key" to JsonValue.Str(step.keyTrigger.storageKey),
             "ms" to JsonValue.Num(step.waitMs.toDouble()),
         ))
     }
@@ -131,12 +131,16 @@ object MacroCodec {
     private fun decodeStep(json: JsonValue.Obj, index: Int): MacroStep {
         val label = "第 ${index + 1} 步"
         val type = json.requiredString("t")
+        val allowedFields = when (type) {
+            TYPE_TAP, TYPE_LONG_PRESS -> setOf("t", "id", "delay", "x", "y", "dur")
+            TYPE_WAIT -> setOf("t", "id", "delay", "ms")
+            TYPE_SWIPE -> setOf("t", "id", "delay", "pts", "dur")
+            else -> throw MacroCodecException("$label 类型未知：$type")
+        }
+        json.rejectUnknown(allowedFields)
         val id = json.requiredString("id").takeIf { it.isNotBlank() }
             ?: throw MacroCodecException("$label 缺少 id")
         val delay = json.requiredLong("delay").coerceIn(0L, 60_000L)
-        val trigger = runCatching { MacroKeyTrigger.fromStorage(json.requiredString("key")) }
-            .getOrElse { throw MacroCodecException("$label 按键映射非法：${it.message}", it) }
-
         fun unit(key: String): Float = json.requiredDouble(key)
             .toFloat().coerceIn(0f, 1f)
 
@@ -150,7 +154,6 @@ object MacroCodec {
                 x = unit("x"),
                 y = unit("y"),
                 durationMs = duration(),
-                keyTrigger = trigger,
             )
 
             TYPE_LONG_PRESS -> MacroStep.LongPress(
@@ -159,14 +162,12 @@ object MacroCodec {
                 x = unit("x"),
                 y = unit("y"),
                 durationMs = duration(),
-                keyTrigger = trigger,
             )
 
             TYPE_WAIT -> MacroStep.Wait(
                 id = id,
                 delayBeforeMs = delay,
                 waitMs = json.requiredLong("ms").coerceIn(0L, 60_000L),
-                keyTrigger = trigger,
             )
 
             TYPE_SWIPE -> {
@@ -194,7 +195,6 @@ object MacroCodec {
                     points = points,
                     durationMs = json.requiredInt("dur")
                         .coerceIn(MacroStep.MIN_DURATION_MS, MacroStep.MAX_DURATION_MS),
-                    keyTrigger = trigger,
                 )
             }
 
@@ -210,6 +210,9 @@ object MacroCodec {
 
     private fun JsonValue.Obj.requiredString(key: String): String =
         (this[key] as? JsonValue.Str)?.value ?: throw MacroCodecException("缺少字段 $key")
+
+    private fun JsonValue.Obj.requiredBool(key: String): Boolean =
+        (this[key] as? JsonValue.Bool)?.value ?: throw MacroCodecException("缺少字段 $key")
 
     private fun JsonValue.Obj.requiredInt(key: String): Int {
         val number = (this[key] as? JsonValue.Num)?.value
@@ -230,6 +233,13 @@ object MacroCodec {
             ?: throw MacroCodecException("缺少字段 $key")
         if (!number.isFinite()) throw MacroCodecException("字段 $key 不是有限数字")
         return number
+    }
+
+    private fun JsonValue.Obj.rejectUnknown(allowed: Set<String>) {
+        val unknown = fields.keys - allowed
+        if (unknown.isNotEmpty()) {
+            throw MacroCodecException("包含未知字段：${unknown.sorted().joinToString(",")}")
+        }
     }
 
     private const val TYPE_TAP = "tap"

@@ -36,7 +36,7 @@ fun MappingScreen(vm: MappingViewModel, overlayVm: OverlayControlViewModel, onBa
                 color = Muted,
             )
             Text(
-                "按键映射与延迟都在宏工作台的每条步骤内单独保存：声音加/减、耳机键单击/双击会拦截系统原按键行为。",
+                "延迟在宏工作台按每步保存，也可用“当前脚本全局延迟覆盖”批量改写；按键绑定在宏面板按整条宏配置，触发后回放全部步骤。",
                 style = MaterialTheme.typography.labelSmall,
                 color = Muted,
                 modifier = Modifier.padding(top = 6.dp),

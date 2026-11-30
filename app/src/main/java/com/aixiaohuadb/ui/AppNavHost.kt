@@ -41,18 +41,17 @@ import com.aixiaohuadb.ui.debug.DebugViewModel
 import com.aixiaohuadb.ui.diagnostics.DiagnosticsScreen
 import com.aixiaohuadb.ui.diagnostics.DiagnosticsViewModel
 import com.aixiaohuadb.ui.home.HomeScreen
-import com.aixiaohuadb.domain.macro.MacroAdapter
-import com.aixiaohuadb.exec.CommandAction
+import com.aixiaohuadb.exec.MacroKeyTrigger
 import com.aixiaohuadb.service.OverlayControlService
 import com.aixiaohuadb.service.OverlayStore
 import com.aixiaohuadb.ui.macros.MacroEditorScreen
+import com.aixiaohuadb.ui.macros.MacroLibraryViewModel
 import com.aixiaohuadb.ui.macros.MacrosScreen
 import com.aixiaohuadb.ui.mapping.MappingScreen
 import com.aixiaohuadb.ui.mapping.MappingViewModel
 import com.aixiaohuadb.ui.onboarding.OnboardingScreen
 import com.aixiaohuadb.ui.overlay.OverlayControlScreen
 import com.aixiaohuadb.ui.overlay.OverlayControlViewModel
-import com.aixiaohuadb.ui.panel.PanelScreen
 import com.aixiaohuadb.ui.permissions.PermissionsScreen
 import com.aixiaohuadb.ui.settings.SettingsScreen
 import com.aixiaohuadb.ui.settings.SettingsViewModel
@@ -96,6 +95,10 @@ fun AppNavHost(
     // 面板 / 映射 / 悬浮设置共用同一 ViewModel，避免 OverlayStore 多实例观察不一致。
     val overlayVm: OverlayControlViewModel = viewModel(
         factory = SimpleVmFactory { OverlayControlViewModel(container) },
+    )
+    // 宏面板与宏库共用同一独立列表 ViewModel，保证勾选、当前脚本与按键绑定状态一致。
+    val macroVm: MacroLibraryViewModel = viewModel(
+        factory = SimpleVmFactory { MacroLibraryViewModel(context.applicationContext) },
     )
 
     // 动态路由（home/{state}、snapshot_annotation）即使与目标图不一致也不能把 App 带崩：
@@ -214,12 +217,8 @@ fun AppNavHost(
                 )
             }
             composable("macros") {
-                val macros by overlayVm.macros.collectAsState()
-                val overlayEnabled by overlayVm.overlayEnabled.collectAsState()
                 MacrosScreen(
-                    macros = macros,
-                    overlayEnabled = overlayEnabled,
-                    onToggleOverlay = overlayVm::setOverlayEnabled,
+                    vm = macroVm,
                     onBack = { nav.popBackStack() },
                     onTab = navigateTab,
                     onRun = { macroId ->
@@ -229,28 +228,36 @@ fun AppNavHost(
                     onEdit = { macroId -> nav.navigate("macro_editor/$macroId") },
                     onDelete = { macroId -> container.removeMacroWithBinding(macroId) },
                     onNew = startRecordingAndBackground,
+                    onOpenBackupSettings = { nav.navigate("backup") },
                 )
             }
             composable("macro_editor/{macroId}") { entry ->
                 val macros by overlayVm.macros.collectAsState()
+                val widgets by OverlayStore.widgets.collectAsState()
+                val keyBindings by OverlayStore.keyBindings.collectAsState()
                 val macroId = entry.arguments?.getString("macroId")?.toLongOrNull()
                 val target = macros.firstOrNull { it.macroId == macroId }
-                val testScope = rememberCoroutineScope()
+                // 悬浮显示开关对应 macro:{id} 按钮的 enabled；绑定标签反查哪些按键指向本宏。
+                val widgetVisible = widgets.firstOrNull { it.id == "macro:$macroId" }?.enabled ?: true
+                val bindingLabels = if (macroId == null) {
+                    emptyList()
+                } else {
+                    keyBindings.targets.entries
+                        .filter { it.value == macroId }
+                        .map { it.key.label }
+                        .sorted()
+                }
                 MacroEditorScreen(
                     macro = target,
+                    widgetVisible = widgetVisible,
+                    bindingLabels = bindingLabels,
                     onBack = { nav.popBackStack() },
                     onTab = navigateTab,
-                    onSave = { name, steps ->
+                    onSave = { name, steps, shown ->
                         if (macroId != null) {
                             OverlayStore.updateMacro(macroId, name, steps)
+                            OverlayStore.setWidgetEnabled("macro:$macroId", shown)
                             nav.popBackStack()
-                        }
-                    },
-                    onTestStep = { step ->
-                        testScope.launch {
-                            container.executeManual(
-                                CommandAction(0, "单步测试", MacroAdapter.toExecSteps(listOf(step))),
-                            )
                         }
                     },
                     onDelete = { id ->
@@ -307,15 +314,18 @@ fun AppNavHost(
                 )
             }
             composable("panel") {
-                PanelScreen(
-                    vm = overlayVm,
+                MacrosScreen(
+                    vm = macroVm,
+                    onBack = { nav.popBackStack() },
                     onTab = navigateTab,
-                    onRunMacro = { macroId ->
+                    onRun = { macroId ->
                         vm.runMacro(macroId)
                         nav.navigate("home/executing") { launchSingleTop = true }
                     },
-                    onManageMacros = { nav.navigate("macros") },
-                    onNewMacro = startRecordingAndBackground,
+                    onEdit = { macroId -> nav.navigate("macro_editor/$macroId") },
+                    onDelete = { macroId -> container.removeMacroWithBinding(macroId) },
+                    onNew = startRecordingAndBackground,
+                    onOpenBackupSettings = { nav.navigate("backup") },
                 )
             }
             composable("adb") {

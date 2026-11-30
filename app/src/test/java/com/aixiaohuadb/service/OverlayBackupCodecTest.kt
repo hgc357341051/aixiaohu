@@ -3,6 +3,7 @@ package com.aixiaohuadb.service
 import com.aixiaohuadb.domain.macro.Json
 import com.aixiaohuadb.domain.macro.JsonValue
 import com.aixiaohuadb.exec.ExecStep
+import com.aixiaohuadb.exec.MacroKeyBindings
 import com.aixiaohuadb.exec.MacroKeyTrigger
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -22,8 +23,9 @@ class OverlayBackupCodecTest {
                 macroId = 1001,
                 name = "连招",
                 steps = listOf(
-                    ExecStep.Tap(300, 400, delayAfterMs = 120L, keyTrigger = MacroKeyTrigger.VOLUME_UP),
+                    ExecStep.Tap(300, 400, delayAfterMs = 120L),
                 ),
+                enabled = true,
             ),
             MacroConfig(
                 macroId = 1002,
@@ -31,6 +33,7 @@ class OverlayBackupCodecTest {
                 steps = listOf(ExecStep.Wait(300L)),
             ),
         ),
+        keyBindings = MacroKeyBindings.EMPTY.with(MacroKeyTrigger.VOLUME_UP, 1001L),
         controlMode = ControlMode.ACCESSIBILITY,
         overlayEnabled = true,
     )
@@ -102,6 +105,17 @@ class OverlayBackupCodecTest {
         val text = OverlayBackupCodec.encode(bad, 123L, "test")
         val error = runCatching { OverlayBackupCodec.decode(text) }.exceptionOrNull()
         assertTrue(error is OverlayBackupException)
+    }
+
+    @Test
+    fun `binding referencing missing macro is rejected`() {
+        val bad = snapshot().copy(
+            keyBindings = MacroKeyBindings.EMPTY.with(MacroKeyTrigger.VOLUME_DOWN, 9999L),
+        )
+        val text = OverlayBackupCodec.encode(bad, 123L, "test")
+        val error = runCatching { OverlayBackupCodec.decode(text) }.exceptionOrNull()
+        assertTrue(error is OverlayBackupException)
+        assertTrue(error!!.message!!.contains("按键"))
     }
 
     @Test

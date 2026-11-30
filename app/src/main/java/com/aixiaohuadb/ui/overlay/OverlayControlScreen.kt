@@ -195,9 +195,9 @@ fun OverlayControlScreen(
             )
         }
 
-        OpsSectionLabel("KEY MAPPING", "每条指令独立配置")
+        OpsSectionLabel("KEY MAPPING", "每个按键绑定一整条宏")
         Text(
-            "进入宏工作台展开任意步骤，可单独设置延迟秒数与声音加/声音减/单击/双击映射；触发会拦截系统原按键。单击/双击使用耳机/媒体键，改完需重新开启无障碍服务。",
+            "进入宏面板，为声音加/声音减/单击/双击分别指定一个目标宏；按键触发后执行该宏的全部步骤并拦截系统原按键。目标宏停用时不拦截，单击/双击使用耳机/媒体键。",
             style = MaterialTheme.typography.labelSmall,
             color = Muted,
         )
