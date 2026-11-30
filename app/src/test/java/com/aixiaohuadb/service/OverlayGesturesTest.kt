@@ -6,15 +6,17 @@ import org.junit.Test
 class OverlayGesturesTest {
 
     @Test
-    fun `snap left when center in left half`() {
-        assertEquals(0, OverlayGestures.snapEdgeX(x = 100, width = 100, screenWidth = 1080))
-        assertEquals(0, OverlayGestures.snapEdgeX(x = 480, width = 100, screenWidth = 1080))
+    fun `clamp keeps center position unchanged`() {
+        val (x, y) = OverlayGestures.clampPosition(500, 800, 100, 100, 1080, 2340)
+        assertEquals(500, x)
+        assertEquals(800, y)
     }
 
     @Test
-    fun `snap right when center in right half`() {
-        assertEquals(980, OverlayGestures.snapEdgeX(x = 541, width = 100, screenWidth = 1080))
-        assertEquals(980, OverlayGestures.snapEdgeX(x = 800, width = 100, screenWidth = 1080))
+    fun `clamp right edge only when actually out of bounds`() {
+        val (x, y) = OverlayGestures.clampPosition(1200, 400, 100, 100, 1080, 2340)
+        assertEquals(980, x)
+        assertEquals(400, y)
     }
 
     @Test

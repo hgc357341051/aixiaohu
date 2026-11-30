@@ -220,6 +220,7 @@ fun AppNavHost(
             }
             composable("macro_editor/{macroId}") { entry ->
                 val macros by overlayVm.macros.collectAsState()
+                val delayProfile by overlayVm.delayProfile.collectAsState()
                 val macroId = entry.arguments?.getString("macroId")?.toLongOrNull()
                 val target = macros.firstOrNull { it.macroId == macroId }
                 val testScope = rememberCoroutineScope()
@@ -227,6 +228,10 @@ fun AppNavHost(
                     macro = target,
                     onBack = { nav.popBackStack() },
                     onTab = navigateTab,
+                    delayProfile = delayProfile,
+                    onDelayModeChange = overlayVm::setDelayMode,
+                    onUnifiedDelayMsChange = overlayVm::setUnifiedDelayMs,
+                    onQuickDelayMsChange = overlayVm::setQuickDelayMs,
                     onSave = { name, steps ->
                         if (macroId != null) {
                             OverlayStore.updateMacro(macroId, name, steps)

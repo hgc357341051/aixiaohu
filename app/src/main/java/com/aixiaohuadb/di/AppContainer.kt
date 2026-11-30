@@ -40,6 +40,7 @@ import com.aixiaohuadb.monitor.Telemetry
 import com.aixiaohuadb.service.ControlMode
 import com.aixiaohuadb.service.MacroResolver
 import com.aixiaohuadb.service.OverlayStore
+import com.aixiaohuadb.service.withDelayProfile
 import com.aixiaohuadb.service.VoiceAccessibilityService
 import com.aixiaohuadb.service.VoiceForegroundService
 import com.aixiaohuadb.voice.VoiceLifecycleController
@@ -347,7 +348,9 @@ class AppContainer(private val context: Context) {
     suspend fun executeMacro(macroId: Long): ExecResult {
         val macro = OverlayStore.macros.value.firstOrNull { it.macroId == macroId }
             ?: return ExecResult(false, "宏不存在")
-        return executeManual(MacroResolver.buildCommandAction(macro))
+        // 延迟策略在回放前套用：用户在游戏面板/宏工作台改完立即生效，不必重新进编辑器保存。
+        val effective = macro.copy(steps = macro.steps.withDelayProfile(OverlayStore.delayProfile.value))
+        return executeManual(MacroResolver.buildCommandAction(effective))
     }
 
     private fun publishMetrics(snapshot: VoiceMetrics) {

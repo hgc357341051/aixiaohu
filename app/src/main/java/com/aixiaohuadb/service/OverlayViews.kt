@@ -18,6 +18,10 @@ import android.widget.TextView
 import android.widget.Switch
 import androidx.core.content.ContextCompat
 import com.aixiaohuadb.R
+import com.aixiaohuadb.service.MacroDelayMode
+import com.aixiaohuadb.service.MacroDelayProfile
+import com.aixiaohuadb.service.MACRO_QUICK_DELAYS_MS
+import com.aixiaohuadb.service.formatDelayMs
 
 /** 悬浮控件视图工厂与样式；参数调整通过回调交回服务处理 */
 internal object OverlayViews {
@@ -134,12 +138,16 @@ internal object OverlayViews {
 
     class PanelCallbacks(
         val onSelectTarget: (String?) -> Unit,
+        val onTargetFilterChange: (Int) -> Unit,
         val onSizeChange: (Int) -> Unit,
         val onAlphaChange: (Int) -> Unit,
         val onLockChange: (Boolean) -> Unit,
         val onBallVisibleChange: (Boolean) -> Unit,
         /** 选中宏按钮时的显隐；只隐藏悬浮件，宏与绑定保留。 */
         val onWidgetVisibleChange: (Boolean) -> Unit,
+        val onDelayModeChange: (MacroDelayMode) -> Unit,
+        val onUnifiedDelayMsChange: (Long) -> Unit,
+        val onQuickDelayMsChange: (Long) -> Unit,
         val onModeChange: (ControlMode) -> Unit,
         val onVoiceBlocked: () -> Unit,
         val onPauseVoice: () -> Unit,
@@ -152,6 +160,8 @@ internal object OverlayViews {
     /** 面板句柄：滑条文案在拖动中实时更新，不重建面板 */
     class PanelHolder(
         val root: LinearLayout,
+        /** 仅头部可拖动，避免滑条/开关被手势误判为拖动。 */
+        val dragHandle: View,
         val sizeLabel: TextView,
         val alphaLabel: TextView,
         val statusText: TextView,
@@ -172,6 +182,9 @@ internal object OverlayViews {
         ballVisible: Boolean,
         /** 当前选中宏按钮的显隐；选中悬浮球时忽略。 */
         widgetVisible: Boolean,
+        /** 目标筛选：0 全部 / 1 显示中 / 2 已隐藏。 */
+        targetFilter: Int,
+        delayProfile: MacroDelayProfile,
         mode: ControlMode,
         statusText: String,
         voicePaused: Boolean,
@@ -191,6 +204,11 @@ internal object OverlayViews {
                 if (bold) typeface = Typeface.DEFAULT_BOLD
             }
 
+        // 分区标题：让「目标 / 外观 / 延迟 / 操作」一眼可辨，减少纵向扫视成本。
+        fun sectionLabel(s: String): TextView = text(s, 10f, MUTED, bold = true).apply {
+            setPadding(0, dp(context, 12f), 0, dp(context, 4f))
+        }
+
         // 头部：标题 + 模式徽标 + 关闭
         val header = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
         header.addView(text("悬浮控制", 15f, INK, bold = true).apply {
@@ -206,9 +224,12 @@ internal object OverlayViews {
         }
         header.addView(modeBadge)
         header.addView(text("✕", 15f, MUTED, bold = true).apply {
+            tag = "panel_close"
             setPadding(dp(context, 12f), 0, 0, 0)
             setOnClickListener { cbs.onClose() }
         })
+        // 头部整行作为拖动把手；关闭按钮区域单独放行点击。
+        header.tag = "panel_drag_handle"
         root.addView(header)
 
         // 状态行：语音 / 游戏 / 执行链真实状态
@@ -218,6 +239,7 @@ internal object OverlayViews {
         root.addView(statusView)
 
         // 模式切换：语音识别 / 无障碍 / ADB 三值并列；语音未开启时只作为开启入口
+        root.addView(sectionLabel("执行模式"))
         val modeRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, dp(context, 12f), 0, 0)
@@ -253,6 +275,28 @@ internal object OverlayViews {
         })
         root.addView(modeRow)
 
+        root.addView(sectionLabel("目标 · ${targets.size - 1} 个按钮"))
+        fun filterChip(label: String, index: Int): TextView = text(label, 11f,
+            if (targetFilter == index) Color.WHITE else MUTED, bold = targetFilter == index).apply {
+            background = rounded(
+                context, 10f,
+                if (targetFilter == index) 0xFF0E7490.toInt() else 0xFF1A2536.toInt(),
+                if (targetFilter == index) PANEL_STROKE_BRIGHT else PANEL_STROKE,
+            )
+            gravity = Gravity.CENTER
+            setPadding(dp(context, 8f), dp(context, 4f), dp(context, 8f), dp(context, 4f))
+            setOnClickListener { if (targetFilter != index) cbs.onTargetFilterChange(index) }
+        }
+        val filterRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+        listOf("全部", "显示中", "已隐藏").forEachIndexed { index, label ->
+            filterRow.addView(filterChip(label, index).apply {
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    if (index > 0) setMargins(dp(context, 6f), 0, 0, 0)
+                }
+            })
+        }
+        root.addView(filterRow)
+
         // 目标 chips
         val chips = HorizontalScrollView(context).apply {
             layoutParams = LinearLayout.LayoutParams(
@@ -278,6 +322,7 @@ internal object OverlayViews {
         root.addView(chips)
 
         // 大小滑条
+        root.addView(sectionLabel("外观 · 实时生效"))
         val sizeLabel = text("大小 ${sizeDp}dp", 12f, MUTED).apply {
             setPadding(0, dp(context, 10f), 0, 0)
         }
@@ -311,7 +356,84 @@ internal object OverlayViews {
             })
         })
 
+        // 延迟策略：与宏工作台共用 OverlayStore.delayProfile，改完立即影响下一次点击。
+        root.addView(sectionLabel(if (selectedId == null) "延迟 · 选中宏按钮后可设置" else "延迟 · 快捷同步"))
+        if (selectedId != null) {
+            fun smallChip(label: String, active: Boolean, onClick: () -> Unit): TextView =
+                text(label, 10f, if (active) Color.WHITE else MUTED, bold = active).apply {
+                    background = rounded(
+                        context, 9f,
+                        if (active) 0xFF0E7490.toInt() else 0xFF1A2536.toInt(),
+                        if (active) PANEL_STROKE_BRIGHT else PANEL_STROKE,
+                    )
+                    gravity = Gravity.CENTER
+                    setPadding(dp(context, 6f), dp(context, 4f), dp(context, 6f), dp(context, 4f))
+                    setOnClickListener { onClick() }
+                }
+
+            val modeRowDelay = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+            listOf(
+                "保留" to MacroDelayMode.KEEP,
+                "统一" to MacroDelayMode.UNIFIED,
+                "快捷" to MacroDelayMode.QUICK,
+            ).forEachIndexed { index, (label, target) ->
+                modeRowDelay.addView(
+                    smallChip(label, delayProfile.mode == target) { cbs.onDelayModeChange(target) }.apply {
+                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                            if (index > 0) setMargins(dp(context, 6f), 0, 0, 0)
+                        }
+                    },
+                )
+            }
+            root.addView(modeRowDelay)
+
+            val quickRow = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(0, dp(context, 6f), 0, 0)
+            }
+            MACRO_QUICK_DELAYS_MS.forEachIndexed { index, ms ->
+                quickRow.addView(
+                    smallChip(
+                        formatDelayMs(ms),
+                        delayProfile.mode == MacroDelayMode.QUICK && delayProfile.quickMs == ms,
+                    ) { cbs.onQuickDelayMsChange(ms) }.apply {
+                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                            if (index > 0) setMargins(dp(context, 4f), 0, 0, 0)
+                        }
+                    },
+                )
+            }
+            root.addView(quickRow)
+
+            if (delayProfile.mode == MacroDelayMode.UNIFIED) {
+                val unifiedRow = LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    setPadding(0, dp(context, 6f), 0, 0)
+                }
+                unifiedRow.addView(smallChip("−0.1 秒", false) {
+                    cbs.onUnifiedDelayMsChange((delayProfile.unifiedMs - 100L).coerceAtLeast(0L))
+                })
+                unifiedRow.addView(text(formatDelayMs(delayProfile.unifiedMs), 11f, PANEL_STROKE_BRIGHT, bold = true).apply {
+                    gravity = Gravity.CENTER
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                })
+                unifiedRow.addView(smallChip("+0.1 秒", false) {
+                    cbs.onUnifiedDelayMsChange((delayProfile.unifiedMs + 100L).coerceAtMost(60_000L))
+                })
+                root.addView(unifiedRow)
+            }
+            root.addView(text(
+                when (delayProfile.mode) {
+                    MacroDelayMode.KEEP -> "沿用录制间隔；快捷档位可直接覆盖"
+                    MacroDelayMode.UNIFIED -> "所有步骤统一为同一秒数，宏工作台同步显示"
+                    MacroDelayMode.QUICK -> "快捷档位已同步到宏工作台，下一次点击即生效"
+                },
+                10f, MUTED,
+            ).apply { setPadding(0, dp(context, 5f), 0, 0) })
+        }
+
         // 位置锁定
+        root.addView(sectionLabel("位置与显隐"))
         val lockRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, dp(context, 10f), 0, 0)
@@ -341,6 +463,7 @@ internal object OverlayViews {
         })
         root.addView(visRow)
 
+        root.addView(sectionLabel("快捷操作"))
         // 语音控制行（暂停/恢复只在语音模式有意义）
         val voiceRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -378,7 +501,7 @@ internal object OverlayViews {
             }
         })
         root.addView(actionRow)
-        return PanelHolder(root, sizeLabel, alphaLabel, statusView, voiceRow)
+        return PanelHolder(root, header, sizeLabel, alphaLabel, statusView, voiceRow)
     }
 
     // ---------------- 命名窗（focusable） ----------------

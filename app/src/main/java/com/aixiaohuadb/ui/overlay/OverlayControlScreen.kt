@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.aixiaohuadb.service.ControlMode
+import com.aixiaohuadb.service.MacroDelayMode
 import com.aixiaohuadb.service.OverlayWidget
 import com.aixiaohuadb.service.OverlayWidget.Companion.MAX_ALPHA
 import com.aixiaohuadb.service.OverlayWidget.Companion.MAX_SIZE_DP
@@ -59,6 +60,7 @@ import com.aixiaohuadb.ui.common.SectionCard
 import com.aixiaohuadb.ui.common.Segment
 import com.aixiaohuadb.ui.common.ToggleRow
 import com.aixiaohuadb.ui.common.WarningCard
+import com.aixiaohuadb.ui.macros.MacroDelayControls
 import com.aixiaohuadb.ui.theme.Brand
 import com.aixiaohuadb.util.PermissionState
 import com.aixiaohuadb.ui.theme.Danger
@@ -93,6 +95,7 @@ fun OverlayControlScreen(
     val macros by vm.macros.collectAsState()
     val pendingMacro by vm.pendingMacro.collectAsState()
     val controlMode by vm.controlMode.collectAsState()
+    val delayProfile by vm.delayProfile.collectAsState()
     val granted = PermissionState.overlayGranted(context)
     val trackingReady = PermissionState.accessibilityEnabled(context) || PermissionState.usageAccessGranted(context)
 
@@ -195,6 +198,14 @@ fun OverlayControlScreen(
             )
         }
 
+        OpsSectionLabel("MACRO DELAY", "全局统一 · 即时生效")
+        MacroDelayControls(
+            profile = delayProfile,
+            onModeChange = vm::setDelayMode,
+            onUnifiedMsChange = vm::setUnifiedDelayMs,
+            onQuickMsChange = vm::setQuickDelayMs,
+        )
+
         OpsSectionLabel("INPUT MODE", "仅影响手动面板")
         SectionCard(icon = Icons.Filled.VideogameAsset, title = "控制模式") {
             Segment(
@@ -265,10 +276,12 @@ fun OverlayControlScreen(
         if (widgets.isNotEmpty()) {
             Spacer(Modifier.height(Spacing.sm))
             SectionCard(icon = Icons.Filled.TouchApp, title = "已创建（${widgets.size}）") {
-                // 20+ 按钮管理：名称搜索 + 状态筛选 + 逐项折叠。
+                // 20+ 按钮管理：名称搜索 + 状态筛选 + 排序 + 批量显隐/锁定 + 逐项折叠。
                 // 不用 LazyColumn：ScreenFrame 外层已是 verticalScroll，嵌套会冲突。
                 var query by remember { mutableStateOf("") }
                 var statusFilter by remember { mutableIntStateOf(0) }
+                var sortMode by remember { mutableIntStateOf(0) }
+                // 排序：0 创建顺序 / 1 显示优先 / 2 按名称；显示优先把在用的按钮聚到顶部。
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
@@ -286,11 +299,23 @@ fun OverlayControlScreen(
                     selectedIndex = statusFilter,
                     onSelect = { statusFilter = it },
                 )
+                Spacer(Modifier.height(Spacing.xs))
+                Text("排序", style = MaterialTheme.typography.labelSmall, color = Muted)
+                Segment(
+                    options = listOf("创建顺序", "显示优先", "按名称"),
+                    selectedIndex = sortMode,
+                    onSelect = { sortMode = it },
+                )
                 Spacer(Modifier.height(Spacing.sm))
-                // 批量入口：按钮多时避免逐项开关；与单项开关共用同一 Store 状态。
+                // 批量入口：按钮多时避免逐项开关/锁定；与单项操作共用同一 Store 状态。
                 Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
                     QuietButton(text = "全部显示", onClick = { vm.setAllWidgetsEnabled(true) })
                     QuietButton(text = "全部隐藏", onClick = { vm.setAllWidgetsEnabled(false) })
+                }
+                Spacer(Modifier.height(Spacing.xs))
+                Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                    QuietButton(text = "全部锁定", onClick = { vm.setAllWidgetsLocked(true) })
+                    QuietButton(text = "全部解锁", onClick = { vm.setAllWidgetsLocked(false) })
                 }
                 Spacer(Modifier.height(Spacing.sm))
                 val shown = widgets.filter { w ->
@@ -300,6 +325,12 @@ fun OverlayControlScreen(
                             2 -> !w.enabled
                             else -> true
                         }
+                }.let { list ->
+                    when (sortMode) {
+                        1 -> list.sortedWith(compareByDescending<OverlayWidget> { it.enabled }.thenBy { it.label })
+                        2 -> list.sortedBy { it.label }
+                        else -> list
+                    }
                 }
                 if (shown.isEmpty()) {
                     Text("没有符合条件的按钮", style = MaterialTheme.typography.labelSmall, color = Muted)

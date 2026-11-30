@@ -74,6 +74,10 @@ class OverlayControlService : Service() {
     private var panelParams: WindowManager.LayoutParams? = null
     /** 每次移除/重建面板自增，阻止旧 View.post 回调更新新面板或已移除的 View */
     private var panelGeneration = 0
+    /** 目标筛选：0 全部 / 1 显示中 / 2 已隐藏 */
+    private var panelTargetFilter = 0
+    /** 用户拖动过面板后记住位置，重建面板不再跳回悬浮球旁边。 */
+    private var panelUserPosition: Pair<Int, Int>? = null
     private var accessibilityRecorder: AccessibilityRecorder? = null
     private var adbChipView: View? = null
     private var adbChipParams: WindowManager.LayoutParams? = null
@@ -495,15 +499,9 @@ class OverlayControlService : Service() {
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     if (dragging && e.actionMasked == MotionEvent.ACTION_UP) {
-                        val targetX = OverlayGestures.snapEdgeX(
-                            params.x, params.width, screenSize().first,
-                        )
-                        OverlayGestures.settle(view, params.x, targetX, { nx ->
-                            params.x = nx
-                            runCatching { windowManager.updateViewLayout(view, params) }
-                        }, {
-                            saveBallPosition(params)
-                        })
+                        // 松手即停：不再计算 snapEdgeX，中心区域不会被推到右侧。
+                        OverlayGestures.release(view)
+                        saveBallPosition(params)
                     }
                     dragging = false
                     true
@@ -554,15 +552,9 @@ class OverlayControlService : Service() {
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     if (e.actionMasked == MotionEvent.ACTION_UP) {
                         if (dragging) {
-                            val targetX = OverlayGestures.snapEdgeX(
-                                params.x, params.width, screenSize().first,
-                            )
-                            OverlayGestures.settle(view, params.x, targetX, { nx ->
-                                params.x = nx
-                                runCatching { windowManager.updateViewLayout(view, params) }
-                            }, {
-                                saveWidgetPosition(widgetId, params)
-                            })
+                            // 名刀等所有宏按钮共用此绑定；松手位置原样保存，禁止吸附。
+                            OverlayGestures.release(view)
+                            saveWidgetPosition(widgetId, params)
                         } else {
                             widgets.firstOrNull { it.id == widgetId }?.let { execute(it, view) }
                         }
@@ -592,7 +584,11 @@ class OverlayControlService : Service() {
         val action = when (w.kind) {
             // 固定指令已删除；旧 COMMAND 控件只反序列化兼容，点击一律拒绝
             WidgetKind.COMMAND -> null
-            WidgetKind.MACRO -> OverlayStore.macroByWidgetId(w.id)?.let { MacroResolver.buildCommandAction(it) }
+            WidgetKind.MACRO -> OverlayStore.macroByWidgetId(w.id)?.let { macro ->
+                // 策略在点击瞬间套用：游戏面板里改快捷档位后，下一次点击就是新节奏。
+                val effective = macro.copy(steps = macro.steps.withDelayProfile(OverlayStore.delayProfile.value))
+                MacroResolver.buildCommandAction(effective)
+            }
         }
         if (action == null) {
             Toast.makeText(this, "宏不存在，请重新录制", Toast.LENGTH_SHORT).show()
@@ -696,10 +692,18 @@ class OverlayControlService : Service() {
         // 直接读 Store 最新值：显隐开关会立即改 widgets，而服务缓存 widgets 由 combine collect 异步刷新，
         // 重建面板时读缓存会拿到旧状态（chips 文案与开关回显不一致）。
         val currentWidgets = OverlayStore.widgets.value
+        // 20+ 按钮时在面板内先按显隐筛选，再横向滚动 chips，避免一屏全塞。
+        val filteredWidgets = currentWidgets.filter { w ->
+            when (panelTargetFilter) {
+                1 -> w.enabled
+                2 -> !w.enabled
+                else -> true
+            }
+        }
         val targets = buildList {
             add(null to "悬浮球")
             // 已隐藏按钮仍列出，否则隐藏后无法在游戏内恢复；用后缀明确标记状态。
-            currentWidgets.forEach { w ->
+            filteredWidgets.forEach { w ->
                 add(w.id to if (w.enabled) w.label else "${w.label}（隐藏）")
             }
         }
@@ -722,10 +726,15 @@ class OverlayControlService : Service() {
         panelHolder = OverlayViews.createPanel(
             this, targets, selectedTargetId, sizeDp, alpha, locked, ballCfg.visible,
             selectedWidget?.enabled ?: true,
+            panelTargetFilter, OverlayStore.delayProfile.value,
             controlMode, buildStatusText(), voicePaused, voiceEnabled,
             OverlayViews.PanelCallbacks(
                 onSelectTarget = { id ->
                     selectedTargetId = id
+                    buildPanel()
+                },
+                onTargetFilterChange = { filter ->
+                    panelTargetFilter = filter
                     buildPanel()
                 },
                 onSizeChange = { v ->
@@ -762,6 +771,18 @@ class OverlayControlService : Service() {
                     // reconcile 不会重建面板；主动重建以同步 chips 的"（隐藏）"后缀与开关回显。
                     buildPanel()
                 },
+                onDelayModeChange = { mode ->
+                    OverlayStore.setDelayMode(mode)
+                    buildPanel()
+                },
+                onUnifiedDelayMsChange = { ms ->
+                    OverlayStore.setUnifiedDelayMs(ms)
+                    buildPanel()
+                },
+                onQuickDelayMsChange = { ms ->
+                    OverlayStore.setQuickDelayMs(ms)
+                    buildPanel()
+                },
                 onModeChange = { mode -> OverlayStore.setControlMode(mode) },
                 onVoiceBlocked = { showVoiceConfirm() },
                 onPauseVoice = {
@@ -796,7 +817,8 @@ class OverlayControlService : Service() {
         val ballCx = if (ballRect != null) ballRect.x + ballRect.width / 2 else screenW / 2
         val ballCy = if (ballRect != null) ballRect.y + ballRect.height / 2 else screenH / 2
         val gap = dp(12f)
-        var px = if (ballCx < screenW / 2) ballCx + gap else ballCx - gap - panelWidth
+        val saved = panelUserPosition
+        var px = if (saved != null) saved.first else if (ballCx < screenW / 2) ballCx + gap else ballCx - gap - panelWidth
         px = px.coerceIn(dp(8f), (screenW - panelWidth - dp(8f)).coerceAtLeast(dp(8f)))
         // 高度未知，先放左上角再测量后修正 y
         panelParams = WindowManager.LayoutParams(
@@ -807,19 +829,80 @@ class OverlayControlService : Service() {
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             x = px
-            y = (ballCy - dp(180f)).coerceAtLeast(dp(8f))
+            y = saved?.second ?: (ballCy - dp(180f)).coerceAtLeast(dp(8f))
         }
-        val root = panelHolder?.root ?: return
+        val holder = panelHolder ?: return
+        val root = holder.root
         val params = panelParams ?: return
         runCatching { windowManager.addView(root, params) }
-        // 测量真实高度后把面板垂直居中于球，并夹在屏幕内。
+        bindPanelDrag(root, holder.dragHandle, params)
+        // 测量真实高度后夹在屏幕内；用户拖过的位置优先，不再按球重新居中。
         // 捕获 root/params/generation：快速切换模式会重建面板，旧回调不得操作新 View。
         root.post {
             if (generation != panelGeneration || panelHolder?.root !== root) return@post
             val h = root.height
             if (h <= 0) return@post
-            params.y = (ballCy - h / 2).coerceIn(dp(8f), (screenH - h - dp(8f)).coerceAtLeast(dp(8f)))
+            val targetY = if (saved != null) {
+                val (_, y) = OverlayGestures.clampPosition(
+                    params.x, saved.second, params.width, h, screenW, screenH,
+                )
+                y
+            } else {
+                (ballCy - h / 2).coerceIn(dp(8f), (screenH - h - dp(8f)).coerceAtLeast(dp(8f)))
+            }
+            val (x, y) = OverlayGestures.clampPosition(params.x, targetY, params.width, h, screenW, screenH)
+            params.x = x; params.y = y
+            panelUserPosition = x to y
             runCatching { windowManager.updateViewLayout(root, params) }
+        }
+    }
+
+    /**
+     * 面板拖动只绑定头部，手势/滑条/开关区域完全不受影响。
+     * 边界只做 clamp；松手位置写回 panelUserPosition，重建面板也不会跳回球旁。
+     */
+    private fun bindPanelDrag(root: View, handle: View, params: WindowManager.LayoutParams) {
+        var downRawX = 0f
+        var downRawY = 0f
+        var startX = 0
+        var startY = 0
+        var dragging = false
+        val slop = ViewConfiguration.get(this).scaledTouchSlop
+        val close: View? = handle.findViewWithTag("panel_close")
+        handle.setOnTouchListener { _, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    if (close != null && e.x >= close.left && e.x <= close.right &&
+                        e.y >= close.top && e.y <= close.bottom
+                    ) {
+                        return@setOnTouchListener false
+                    }
+                    downRawX = e.rawX; downRawY = e.rawY
+                    startX = params.x; startY = params.y
+                    dragging = false
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (OverlayGestures.exceededSlop(e.rawX - downRawX, e.rawY - downRawY, slop.toFloat())) {
+                        dragging = true
+                        params.x = startX + (e.rawX - downRawX).toInt()
+                        params.y = startY + (e.rawY - downRawY).toInt()
+                        val (screenW, screenH) = screenSize()
+                        val (x, y) = OverlayGestures.clampPosition(
+                            params.x, params.y, params.width, params.height, screenW, screenH,
+                        )
+                        params.x = x; params.y = y
+                        runCatching { windowManager.updateViewLayout(root, params) }
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (dragging) panelUserPosition = params.x to params.y
+                    dragging = false
+                    true
+                }
+                else -> true
+            }
         }
     }
 

@@ -81,6 +81,10 @@ fun List<OverlayWidget>.withWidgetEnabled(id: String, enabled: Boolean): List<Ov
 fun List<OverlayWidget>.withAllWidgetsEnabled(enabled: Boolean): List<OverlayWidget> =
     map { if (it.enabled == enabled) it else it.copy(enabled = enabled) }
 
+/** 批量锁定/解锁；用于 20+ 按钮防误拖快捷管理。 */
+fun List<OverlayWidget>.withAllWidgetsLocked(locked: Boolean): List<OverlayWidget> =
+    map { if (it.locked == locked) it else it.copy(locked = locked) }
+
 /** 从现有宏列表推下一个可用 macroId；空表返回 1000 */
 fun nextMacroId(macros: List<MacroConfig>): Long =
     (macros.maxOfOrNull { it.macroId } ?: (MacroConfig.MACRO_ID_BASE - 1)) + 1

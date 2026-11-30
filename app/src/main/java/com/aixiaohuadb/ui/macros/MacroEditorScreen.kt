@@ -62,7 +62,14 @@ import androidx.compose.ui.unit.sp
 import com.aixiaohuadb.domain.macro.MacroAdapter
 import com.aixiaohuadb.domain.macro.MacroStep
 import com.aixiaohuadb.exec.ExecStep
+import com.aixiaohuadb.exec.MAX_DELAY_MS
 import com.aixiaohuadb.service.MacroConfig
+import com.aixiaohuadb.service.MacroDelayMode
+import com.aixiaohuadb.service.MacroDelayProfile
+import com.aixiaohuadb.service.formatDelayInput
+import com.aixiaohuadb.service.formatDelayMs
+import com.aixiaohuadb.service.parseDelaySeconds
+import com.aixiaohuadb.service.withDelayMs
 import com.aixiaohuadb.ui.common.ConfirmDialog
 import com.aixiaohuadb.ui.common.IconCircle
 import com.aixiaohuadb.ui.common.OpsSectionLabel
@@ -106,6 +113,10 @@ fun MacroEditorScreen(
     onSave: (name: String, steps: List<ExecStep>) -> Unit,
     onTestStep: (MacroStep) -> Unit,
     onDelete: (Long) -> Unit,
+    delayProfile: MacroDelayProfile = MacroDelayProfile(),
+    onDelayModeChange: (MacroDelayMode) -> Unit = {},
+    onUnifiedDelayMsChange: (Long) -> Unit = {},
+    onQuickDelayMsChange: (Long) -> Unit = {},
 ) {
     if (macro == null) {
         MissingMacro(onBack = onBack)
@@ -181,7 +192,23 @@ fun MacroEditorScreen(
                     StatusBadge("约 ${formatMacroDuration(totalMs)}", Tone.NEUTRAL)
                 }
             }
-            item(key = "steps_title") {
+            item(key = "delay_policy") {
+                Spacer(Modifier.height(Spacing.sm))
+                MacroDelayControls(
+                    profile = delayProfile,
+                    onModeChange = onDelayModeChange,
+                    onUnifiedMsChange = onUnifiedDelayMsChange,
+                    onQuickMsChange = onQuickDelayMsChange,
+                )
+                if (delayProfile.mode != MacroDelayMode.KEEP) {
+                    Text(
+                        "当前为「${formatDelayMs(delayProfile.effectiveDelayMs(0L))}」全局覆盖，下面各步骤的「执行前等待」在回放时会被统一替换；切回「保留录制」即恢复逐步数值。",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Muted,
+                        modifier = Modifier.padding(top = Spacing.xs),
+                    )
+                }
+                Spacer(Modifier.height(Spacing.sm))
                 OpsSectionLabel("步骤时间轴", "${steps.size}")
             }
             if (steps.isEmpty()) {
@@ -393,13 +420,11 @@ private fun StepEditorRow(
                         onValueChange = { onUpdate(step.withDuration(it.roundToInt())) },
                         valueRange = minMs.toFloat()..maxMs.toFloat(),
                     )
-                    // 延迟可编辑：录制只能给出估算，游戏加载/动画需要用户自己调。
-                    val delayMs = step.delayBeforeMs.coerceIn(0L, STEP_DELAY_CEILING_MS.toLong()).toInt()
-                    SliderLabel("执行前等待", "$delayMs ms")
-                    Slider(
-                        value = delayMs.toFloat(),
-                        onValueChange = { onUpdate(step.withDelayBefore(it.toLong())) },
-                        valueRange = 0f..STEP_DELAY_CEILING_MS.toFloat(),
+                    // 延迟改为直接输入秒数（支持小数），录制只能给出估算，游戏加载/动画由用户自己调。
+                    DelaySecondsField(
+                        valueMs = step.delayBeforeMs,
+                        label = "执行前等待",
+                        onValueChange = { onUpdate(step.withDelayBefore(it)) },
                     )
                     Spacer(Modifier.height(Spacing.sm))
                     Button(
@@ -427,6 +452,34 @@ private fun SliderLabel(label: String, value: String) {
         Spacer(Modifier.weight(1f))
         Text(value, style = MaterialTheme.typography.labelSmall, color = Brand, fontWeight = FontWeight.Bold)
     }
+}
+
+/** 秒数直接输入（支持小数），替代过去的拖动条；输入即时写回步骤的 delayBeforeMs。 */
+@Composable
+private fun DelaySecondsField(
+    valueMs: Long,
+    label: String,
+    onValueChange: (Long) -> Unit,
+) {
+    var input by remember(valueMs) { mutableStateOf(formatDelayInput(valueMs)) }
+    val parsed = parseDelaySeconds(input)
+    OutlinedTextField(
+        value = input,
+        onValueChange = { next ->
+            input = next
+            parseDelaySeconds(next)?.let(onValueChange)
+        },
+        label = { Text("$label（秒，支持小数）") },
+        singleLine = true,
+        isError = parsed == null,
+        shape = FieldShape,
+        modifier = Modifier.fillMaxWidth(),
+    )
+    Text(
+        "当前 ${formatDelayMs(valueMs)} · 范围 0–60 秒",
+        style = MaterialTheme.typography.labelSmall,
+        color = if (parsed == null) Danger else Muted,
+    )
 }
 
 @Composable
@@ -530,7 +583,6 @@ private fun MissingMacro(onBack: () -> Unit) {
 // ---------------------------------------------------------------------------
 
 private const val STEP_DURATION_CEILING_MS = 3_000
-private const val STEP_DELAY_CEILING_MS = 5_000
 
 private data class StepVisual(
     val label: String,
@@ -571,16 +623,9 @@ private fun MacroStep.withDuration(ms: Int): MacroStep = when (this) {
     is MacroStep.Wait -> copy(waitMs = ms.toLong().coerceAtLeast(0L))
 }
 
-/** 改写步骤前等待：同样保留 id */
-private fun MacroStep.withDelayBefore(ms: Long): MacroStep {
-    val safe = ms.coerceIn(0L, STEP_DELAY_CEILING_MS.toLong())
-    return when (this) {
-        is MacroStep.Tap -> copy(delayBeforeMs = safe)
-        is MacroStep.Swipe -> copy(delayBeforeMs = safe)
-        is MacroStep.LongPress -> copy(delayBeforeMs = safe)
-        is MacroStep.Wait -> copy(delayBeforeMs = safe)
-    }
-}
+/** 改写步骤前等待：保留 id，统一夹到执行器的 0–60 秒上限 */
+private fun MacroStep.withDelayBefore(ms: Long): MacroStep =
+    withDelayMs(ms.coerceIn(0L, MAX_DELAY_MS))
 
 /** 相邻交换：先移除再插入，越界直接忽略 */
 private fun moveStep(steps: MutableList<MacroStep>, from: Int, to: Int) {

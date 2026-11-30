@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.aixiaohuadb.exec.MAX_DELAY_MS
 import com.aixiaohuadb.exec.ExecStep
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -37,6 +38,7 @@ object OverlayStore {
     private val KEY_MODE_V1 = stringPreferencesKey("control_mode_v1")
     private val KEY_MODE_V2 = stringPreferencesKey("control_mode_v2")
     private val KEY_OVERLAY_ENABLED = booleanPreferencesKey("overlay_enabled_v1")
+    private val KEY_DELAY_PROFILE = stringPreferencesKey("delay_profile_v1")
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val writeMutex = Mutex()
@@ -65,6 +67,13 @@ object OverlayStore {
      */
     private val _overlayEnabled = MutableStateFlow(true)
     val overlayEnabled: StateFlow<Boolean> = _overlayEnabled.asStateFlow()
+
+    /**
+     * 宏延迟策略：宏工作台、宏面板、游戏内悬浮面板共用同一真源。
+     * 内存即时生效，落盘随其它悬浮配置一起防抖写入。
+     */
+    private val _delayProfile = MutableStateFlow(MacroDelayProfile())
+    val delayProfile: StateFlow<MacroDelayProfile> = _delayProfile.asStateFlow()
 
     /** 异步读取是否完成（成功或失败都置 true）；保活管理器据此避免与冷启动恢复竞争 */
     private val _initialized = MutableStateFlow(false)
@@ -118,6 +127,7 @@ object OverlayStore {
                 val restored = ControlMode.fromKey(prefs[KEY_MODE_V2] ?: prefs[KEY_MODE_V1])
                 _controlMode.value = restored
                 _overlayEnabled.value = prefs[KEY_OVERLAY_ENABLED] ?: true
+                _delayProfile.value = MacroDelayProfileCodec.decode(prefs[KEY_DELAY_PROFILE])
                 // 任意模式恢复只收敛内存状态；fromRestore=true 保证冷启动不启动服务/语音
                 notifyModeApplied(restored, true)
             } finally {
@@ -165,6 +175,29 @@ object OverlayStore {
         }
     }
 
+    // ---------------- 宏延迟策略 ----------------
+
+    /** 三个入口共用：任一页面改动后立即广播给其它页面与执行链。 */
+    fun setDelayMode(mode: MacroDelayMode) {
+        if (_delayProfile.value.mode == mode) return
+        _delayProfile.value = _delayProfile.value.copy(mode = mode)
+        schedulePersist()
+    }
+
+    fun setUnifiedDelayMs(ms: Long) {
+        val safe = ms.coerceIn(0L, MAX_DELAY_MS)
+        if (_delayProfile.value.unifiedMs == safe) return
+        _delayProfile.value = _delayProfile.value.copy(unifiedMs = safe, mode = MacroDelayMode.UNIFIED)
+        schedulePersist()
+    }
+
+    fun setQuickDelayMs(ms: Long) {
+        val safe = ms.coerceIn(0L, MAX_DELAY_MS)
+        if (_delayProfile.value.quickMs == safe) return
+        _delayProfile.value = _delayProfile.value.copy(quickMs = safe, mode = MacroDelayMode.QUICK)
+        schedulePersist()
+    }
+
     // ---------------- widgets ----------------
 
     fun removeWidget(id: String) {
@@ -182,6 +215,11 @@ object OverlayStore {
     /** 批量显示/隐藏全部按钮；用于 20+ 指令场景，一次赋值一次落盘。 */
     fun setAllWidgetsEnabled(enabled: Boolean) {
         mutateWidgets { current -> current.withAllWidgetsEnabled(enabled) }
+    }
+
+    /** 批量锁定/解锁，避免逐项在 20+ 按钮里找开关。 */
+    fun setAllWidgetsLocked(locked: Boolean) {
+        mutateWidgets { current -> current.withAllWidgetsLocked(locked) }
     }
 
     fun updateWidgetLive(id: String, sizeDp: Int, alphaPercent: Int) {
@@ -345,6 +383,7 @@ object OverlayStore {
         val ballJson = OverlayCodec.encodeBall(_ball.value)
         val macrosJson = OverlayCodec.encodeMacros(_macros.value)
         val modeKey = _controlMode.value.name
+        val delayKey = MacroDelayProfileCodec.encode(_delayProfile.value)
         writeMutex.withLock {
             runCatching {
                 context.overlayStoreDataStore.edit {
@@ -355,6 +394,7 @@ object OverlayStore {
                     // 旧键同步回写，回退老版本时不至于丢失模式选择
                     it[KEY_MODE_V1] = modeKey
                     it[KEY_OVERLAY_ENABLED] = _overlayEnabled.value
+                    it[KEY_DELAY_PROFILE] = delayKey
                 }
             }
         }
