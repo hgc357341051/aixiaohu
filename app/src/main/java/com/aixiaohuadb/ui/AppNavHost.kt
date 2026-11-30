@@ -36,6 +36,8 @@ import com.aixiaohuadb.ui.adb.AdbScreen
 import com.aixiaohuadb.ui.adb.AdbViewModel
 import com.aixiaohuadb.ui.debug.DebugScreen
 import com.aixiaohuadb.ui.debug.DebugViewModel
+import com.aixiaohuadb.ui.diagnostics.DiagnosticsScreen
+import com.aixiaohuadb.ui.diagnostics.DiagnosticsViewModel
 import com.aixiaohuadb.ui.home.HomeScreen
 import com.aixiaohuadb.domain.macro.MacroAdapter
 import com.aixiaohuadb.exec.CommandAction
@@ -60,7 +62,7 @@ import com.aixiaohuadb.ui.voiceprint.VoiceprintViewModel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/** 单 Activity 导航图：10 个 destination + home/{state} 参数化承载机态 */
+/** 单 Activity 导航图：承载 onboarding / 主流程 / 设置与异常自助修复 */
 @Composable
 fun AppNavHost(
     vm: AppViewModel,
@@ -253,7 +255,18 @@ fun AppNavHost(
                     onAdb = { nav.navigate("adb") },
                     onOverlay = { nav.navigate("overlay") },
                     onPermissions = { nav.navigate("permissions/settings") },
+                    onDiagnostics = { nav.navigate("diagnostics") },
                     onDebug = { if (BuildConfig.DEBUG_PAGE_VISIBLE) nav.navigate("debug") },
+                )
+            }
+
+            composable("diagnostics") {
+                DiagnosticsScreen(
+                    vm = viewModel(factory = SimpleVmFactory { DiagnosticsViewModel(context.applicationContext, container) }),
+                    onBack = { nav.popBackStack() },
+                    onTab = navigateTab,
+                    onOpenAdb = { nav.navigate("adb") },
+                    onOpenVoice = { nav.navigate("settings") },
                 )
             }
 

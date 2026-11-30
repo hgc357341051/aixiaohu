@@ -50,6 +50,7 @@ fun SettingsScreen(
     onAdb: () -> Unit,
     onOverlay: () -> Unit,
     onPermissions: () -> Unit,
+    onDiagnostics: () -> Unit,
     onDebug: () -> Unit,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -111,6 +112,7 @@ fun SettingsScreen(
             }
             Spacer(Modifier.height(Spacing.xs))
             QuietButton(text = if (coreGranted < corePerms.size) "前往授权 / 重新申请" else "查看全部权限", onClick = onPermissions)
+            QuietButton(text = "异常自助修复", onClick = onDiagnostics)
         }
 
         SectionCard(icon = Icons.Filled.VideogameAsset, title = "控制模式") {

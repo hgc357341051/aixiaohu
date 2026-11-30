@@ -70,6 +70,17 @@ fun clampAlpha(v: Int): Int = v.coerceIn(OverlayWidget.MIN_ALPHA, OverlayWidget.
 
 fun clampPos(v: Float): Float = v.coerceIn(0f, 1f)
 
+/**
+ * 仅切换指定 id 按钮的悬浮显示开关；其余按钮（含 enabled）保持原样。
+ * 未知 id 不改变任何记录，仅产生一份等价列表。
+ */
+fun List<OverlayWidget>.withWidgetEnabled(id: String, enabled: Boolean): List<OverlayWidget> =
+    map { if (it.id == id) it.copy(enabled = enabled) else it }
+
+/** 批量设置全部按钮的悬浮显示；已是目标值的记录不 copy，保证幂等。 */
+fun List<OverlayWidget>.withAllWidgetsEnabled(enabled: Boolean): List<OverlayWidget> =
+    map { if (it.enabled == enabled) it else it.copy(enabled = enabled) }
+
 /** 从现有宏列表推下一个可用 macroId；空表返回 1000 */
 fun nextMacroId(macros: List<MacroConfig>): Long =
     (macros.maxOfOrNull { it.macroId } ?: (MacroConfig.MACRO_ID_BASE - 1)) + 1

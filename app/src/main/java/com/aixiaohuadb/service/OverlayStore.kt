@@ -171,6 +171,19 @@ object OverlayStore {
         mutateWidgets { current -> current.filterNot { it.id == id } }
     }
 
+    /**
+     * 单个按钮的悬浮显示开关：只改 enabled，不删除宏/绑定，也不触碰位置与样式。
+     * 服务侧 reconcile 按 enabled 过滤并重建视图，开关状态随 widgets_v2 落盘。
+     */
+    fun setWidgetEnabled(id: String, enabled: Boolean) {
+        mutateWidgets { current -> current.withWidgetEnabled(id, enabled) }
+    }
+
+    /** 批量显示/隐藏全部按钮；用于 20+ 指令场景，一次赋值一次落盘。 */
+    fun setAllWidgetsEnabled(enabled: Boolean) {
+        mutateWidgets { current -> current.withAllWidgetsEnabled(enabled) }
+    }
+
     fun updateWidgetLive(id: String, sizeDp: Int, alphaPercent: Int) {
         mutateWidgets { current ->
             current.map {
@@ -221,8 +234,11 @@ object OverlayStore {
 
     // ---------------- macros ----------------
 
-    /** 录制完成保存：分配 id、创建对应按钮（右缘堆叠），返回 macroId */
-    fun saveMacro(name: String, steps: List<ExecStep>): Long {
+    /**
+     * 录制完成保存：分配 id、创建对应按钮（右缘堆叠），返回 macroId。
+     * [enabled] 由命名时的"创建后显示悬浮按钮"决定，默认显示；关闭只隐藏按钮，宏本身仍可语音触发。
+     */
+    fun saveMacro(name: String, steps: List<ExecStep>, enabled: Boolean = true): Long {
         val macroId = nextMacroId()
         val macro = MacroConfig(
             macroId = macroId,
@@ -240,6 +256,7 @@ object OverlayStore {
                 label = macro.name,
                 fx = 0.92f,
                 fy = fy.coerceAtMost(0.86f),
+                enabled = enabled,
             )
         }
         _pendingMacro.value = null

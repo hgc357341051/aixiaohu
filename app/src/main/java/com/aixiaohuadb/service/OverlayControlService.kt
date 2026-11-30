@@ -693,18 +693,25 @@ class OverlayControlService : Service() {
     private fun buildPanel() {
         removePanelView()
         val generation = panelGeneration
+        // 直接读 Store 最新值：显隐开关会立即改 widgets，而服务缓存 widgets 由 combine collect 异步刷新，
+        // 重建面板时读缓存会拿到旧状态（chips 文案与开关回显不一致）。
+        val currentWidgets = OverlayStore.widgets.value
         val targets = buildList {
             add(null to "悬浮球")
-            widgets.filter { it.enabled }.forEach { add(it.id to it.label) }
+            // 已隐藏按钮仍列出，否则隐藏后无法在游戏内恢复；用后缀明确标记状态。
+            currentWidgets.forEach { w ->
+                add(w.id to if (w.enabled) w.label else "${w.label}（隐藏）")
+            }
         }
         val isBall = selectedTargetId == null
+        val selectedWidget = currentWidgets.firstOrNull { it.id == selectedTargetId }
         val sizeDp: Int
         val alpha: Int
         val locked: Boolean
         if (isBall) {
             sizeDp = ballCfg.sizeDp; alpha = ballCfg.alphaPercent; locked = ballCfg.locked
         } else {
-            val w = widgets.firstOrNull { it.id == selectedTargetId } ?: return
+            val w = selectedWidget ?: return
             sizeDp = w.sizeDp; alpha = w.alphaPercent; locked = w.locked
         }
         val machine = (application as App).container.stateMachine
@@ -714,6 +721,7 @@ class OverlayControlService : Service() {
         }
         panelHolder = OverlayViews.createPanel(
             this, targets, selectedTargetId, sizeDp, alpha, locked, ballCfg.visible,
+            selectedWidget?.enabled ?: true,
             controlMode, buildStatusText(), voicePaused, voiceEnabled,
             OverlayViews.PanelCallbacks(
                 onSelectTarget = { id ->
@@ -749,6 +757,11 @@ class OverlayControlService : Service() {
                     else selectedTargetId?.let { OverlayStore.setWidgetLocked(it, c) }
                 },
                 onBallVisibleChange = { c -> OverlayStore.setBallVisible(c) },
+                onWidgetVisibleChange = { c ->
+                    selectedTargetId?.let { id -> OverlayStore.setWidgetEnabled(id, c) }
+                    // reconcile 不会重建面板；主动重建以同步 chips 的"（隐藏）"后缀与开关回显。
+                    buildPanel()
+                },
                 onModeChange = { mode -> OverlayStore.setControlMode(mode) },
                 onVoiceBlocked = { showVoiceConfirm() },
                 onPauseVoice = {
@@ -1134,9 +1147,9 @@ class OverlayControlService : Service() {
         if (namingView != null) return
         val view = OverlayViews.createNamingWindow(
             this, "新宏",
-            onConfirm = { name ->
+            onConfirm = { name, showButton ->
                 val steps = OverlayStore.pendingMacro.value?.steps ?: emptyList()
-                if (steps.isNotEmpty()) OverlayStore.saveMacro(name, steps)
+                if (steps.isNotEmpty()) OverlayStore.saveMacro(name, steps, enabled = showButton)
                 else OverlayStore.discardPendingMacro()
                 closeNamingWindow()
             },

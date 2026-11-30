@@ -53,6 +53,11 @@ class OverlayControlViewModel(private val container: AppContainer) : ViewModel()
 
     fun removeWidget(id: String) = OverlayStore.removeWidget(id)
 
+    /** 逐按钮悬浮显示开关与批量开关；状态在 OverlayStore.widgets 中共享。 */
+    fun setWidgetEnabled(id: String, enabled: Boolean) = OverlayStore.setWidgetEnabled(id, enabled)
+
+    fun setAllWidgetsEnabled(enabled: Boolean) = OverlayStore.setAllWidgetsEnabled(enabled)
+
     fun updateWidgetLive(id: String, sizeDp: Int, alphaPercent: Int) =
         OverlayStore.updateWidgetLive(id, sizeDp, alphaPercent)
 
@@ -68,9 +73,9 @@ class OverlayControlViewModel(private val container: AppContainer) : ViewModel()
 
     fun renameMacro(macroId: Long, name: String) = OverlayStore.renameMacro(macroId, name)
 
-    fun savePendingMacro(name: String) {
+    fun savePendingMacro(name: String, enabled: Boolean = true) {
         val steps = OverlayStore.pendingMacro.value?.steps ?: return
-        OverlayStore.saveMacro(name, steps)
+        OverlayStore.saveMacro(name, steps, enabled = enabled)
     }
 
     fun discardPendingMacro() = OverlayStore.discardPendingMacro()

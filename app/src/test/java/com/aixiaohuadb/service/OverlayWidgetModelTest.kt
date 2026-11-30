@@ -45,4 +45,45 @@ class OverlayWidgetModelTest {
         assertEquals(0f, clampPos(-1f))
         assertEquals(1f, clampPos(2f))
     }
+
+    @Test
+    fun `toggle one widget visibility leaves others untouched`() {
+        val a = OverlayWidget("macro:1001", WidgetKind.MACRO, macroId = 1001, label = "A", enabled = true)
+        val b = OverlayWidget("macro:1002", WidgetKind.MACRO, macroId = 1002, label = "B", enabled = true)
+        val c = OverlayWidget("macro:1003", WidgetKind.MACRO, macroId = 1003, label = "C", enabled = false)
+
+        val result = listOf(a, b, c).withWidgetEnabled(b.id, false)
+
+        assertEquals(listOf(a, b.copy(enabled = false), c), result)
+        // 其他记录连引用都不变，证明开关互不影响
+        assertTrue(result[0] === a)
+        assertTrue(result[2] === c)
+    }
+
+    @Test
+    fun `unknown widget id is a no-op`() {
+        val widgets = listOf(
+            OverlayWidget("macro:1001", WidgetKind.MACRO, macroId = 1001, label = "A", enabled = true),
+        )
+        assertEquals(widgets, widgets.withWidgetEnabled("macro:9999", false))
+    }
+
+    @Test
+    fun `batch visibility is idempotent and preserves other fields`() {
+        val widgets = listOf(
+            OverlayWidget("macro:1001", WidgetKind.MACRO, macroId = 1001, label = "A", enabled = true, locked = true),
+            OverlayWidget("macro:1002", WidgetKind.MACRO, macroId = 1002, label = "B", enabled = false, fx = 0.1f),
+        )
+
+        val hidden = widgets.withAllWidgetsEnabled(false)
+        assertEquals(listOf(false, false), hidden.map { it.enabled })
+        assertEquals(true, hidden[0].locked)
+        assertEquals(0.1f, hidden[1].fx, 0.0001f)
+        assertEquals(hidden, hidden.withAllWidgetsEnabled(false))
+
+        val shown = hidden.withAllWidgetsEnabled(true)
+        assertEquals(listOf(true, true), shown.map { it.enabled })
+        assertEquals(widgets[0].locked, shown[0].locked)
+        assertEquals(widgets[1].fx, shown[1].fx, 0.0001f)
+    }
 }

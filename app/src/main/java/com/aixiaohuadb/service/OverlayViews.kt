@@ -10,6 +10,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.EditText
+import android.widget.CheckBox
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.SeekBar
@@ -137,6 +138,8 @@ internal object OverlayViews {
         val onAlphaChange: (Int) -> Unit,
         val onLockChange: (Boolean) -> Unit,
         val onBallVisibleChange: (Boolean) -> Unit,
+        /** 选中宏按钮时的显隐；只隐藏悬浮件，宏与绑定保留。 */
+        val onWidgetVisibleChange: (Boolean) -> Unit,
         val onModeChange: (ControlMode) -> Unit,
         val onVoiceBlocked: () -> Unit,
         val onPauseVoice: () -> Unit,
@@ -167,6 +170,8 @@ internal object OverlayViews {
         alphaPercent: Int,
         locked: Boolean,
         ballVisible: Boolean,
+        /** 当前选中宏按钮的显隐；选中悬浮球时忽略。 */
+        widgetVisible: Boolean,
         mode: ControlMode,
         statusText: String,
         voicePaused: Boolean,
@@ -317,15 +322,23 @@ internal object OverlayViews {
         lockRow.addView(Switch(context).apply { isChecked = locked; setOnCheckedChangeListener { _, c -> cbs.onLockChange(c) } })
         root.addView(lockRow)
 
-        // 球显隐
+        // 显隐：选中悬浮球时控球，选中宏按钮时控该按钮。
+        // 隐藏宏按钮只移除悬浮件，宏与语音绑定保留，再从 chips 选中即可恢复。
         val visRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, dp(context, 6f), 0, 0)
         }
-        visRow.addView(text("显示悬浮球", 12f, INK).apply {
+        val visIsBall = selectedId == null
+        val visLabel = if (visIsBall) "显示悬浮球" else "显示当前按钮"
+        val visChecked = if (visIsBall) ballVisible else widgetVisible
+        val visChanged = if (visIsBall) cbs.onBallVisibleChange else cbs.onWidgetVisibleChange
+        visRow.addView(text(visLabel, 12f, INK).apply {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
-        visRow.addView(Switch(context).apply { isChecked = ballVisible; setOnCheckedChangeListener { _, c -> cbs.onBallVisibleChange(c) } })
+        visRow.addView(Switch(context).apply {
+            isChecked = visChecked
+            setOnCheckedChangeListener { _, c -> visChanged(c) }
+        })
         root.addView(visRow)
 
         // 语音控制行（暂停/恢复只在语音模式有意义）
@@ -373,7 +386,7 @@ internal object OverlayViews {
     fun createNamingWindow(
         context: Context,
         initialName: String,
-        onConfirm: (String) -> Unit,
+        onConfirm: (String, Boolean) -> Unit,
         onCancel: () -> Unit,
     ): View {
         val root = LinearLayout(context).apply {
@@ -400,6 +413,16 @@ internal object OverlayViews {
             ).apply { setMargins(0, dp(context, 10f), 0, 0) }
         }
         root.addView(input)
+        // 命名时直接决定新建按钮的显隐，避免保存后再进设置页找开关；默认显示。
+        // 关闭只隐藏悬浮件，宏与语音绑定仍完整保留。
+        val showButton = CheckBox(context).apply {
+            text = "创建后显示悬浮按钮"
+            isChecked = true
+            textSize = 12f
+            setTextColor(INK)
+            setPadding(0, dp(context, 8f), 0, 0)
+        }
+        root.addView(showButton)
         val row = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, dp(context, 10f), 0, 0)
@@ -417,7 +440,7 @@ internal object OverlayViews {
         row.addView(btn("取消", onCancel).apply {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
-        row.addView(btn("保存", { onConfirm(input.text.toString()) }).apply {
+        row.addView(btn("保存", { onConfirm(input.text.toString(), showButton.isChecked) }).apply {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
                 setMargins(dp(context, 10f), 0, 0, 0)
             }

@@ -3,6 +3,7 @@ package com.aixiaohuadb.ui.overlay
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -230,6 +231,7 @@ fun OverlayControlScreen(
             Spacer(Modifier.height(Spacing.sm))
             SectionCard(icon = Icons.Filled.VideogameAsset, title = "待命名宏") {
                 var pendingName by remember { mutableStateOf(pm.name) }
+                var showButton by remember { mutableStateOf(true) }
                 OutlinedTextField(
                     value = pendingName,
                     onValueChange = { pendingName = it },
@@ -244,8 +246,16 @@ fun OverlayControlScreen(
                     modifier = Modifier.padding(top = Spacing.xs),
                 )
                 Spacer(Modifier.height(Spacing.sm))
+                // 与游戏内命名窗一致：命名时决定新建按钮显隐，默认显示；关闭不影响宏本身。
+                ToggleRow(
+                    title = "创建后显示悬浮按钮",
+                    subtitle = if (showButton) null else "宏与语音绑定仍保留",
+                    checked = showButton,
+                    onCheckedChange = { showButton = it },
+                )
+                Spacer(Modifier.height(Spacing.sm))
                 Row(modifier = Modifier.fillMaxWidth()) {
-                    QuietButton(text = "保存宏", onClick = { vm.savePendingMacro(pendingName) })
+                    QuietButton(text = "保存宏", onClick = { vm.savePendingMacro(pendingName, showButton) })
                     Spacer(Modifier.width(Spacing.sm))
                     QuietButton(text = "丢弃", onClick = { vm.discardPendingMacro() })
                 }
@@ -255,14 +265,55 @@ fun OverlayControlScreen(
         if (widgets.isNotEmpty()) {
             Spacer(Modifier.height(Spacing.sm))
             SectionCard(icon = Icons.Filled.TouchApp, title = "已创建（${widgets.size}）") {
-                widgets.forEachIndexed { index, w ->
-                    WidgetRow(
-                        widget = w,
-                        onUpdateLive = vm::updateWidgetLive,
-                        onLockChange = vm::setWidgetLocked,
-                        onRemove = { vm.removeWidget(w.id) },
-                    )
-                    if (index != widgets.lastIndex) Spacer(Modifier.height(Spacing.md))
+                // 20+ 按钮管理：名称搜索 + 状态筛选 + 逐项折叠。
+                // 不用 LazyColumn：ScreenFrame 外层已是 verticalScroll，嵌套会冲突。
+                var query by remember { mutableStateOf("") }
+                var statusFilter by remember { mutableIntStateOf(0) }
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("搜索按钮名称") },
+                    singleLine = true,
+                )
+                Spacer(Modifier.height(Spacing.sm))
+                Segment(
+                    options = listOf(
+                        "全部 ${widgets.size}",
+                        "显示中 ${widgets.count { it.enabled }}",
+                        "已隐藏 ${widgets.count { !it.enabled }}",
+                    ),
+                    selectedIndex = statusFilter,
+                    onSelect = { statusFilter = it },
+                )
+                Spacer(Modifier.height(Spacing.sm))
+                // 批量入口：按钮多时避免逐项开关；与单项开关共用同一 Store 状态。
+                Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                    QuietButton(text = "全部显示", onClick = { vm.setAllWidgetsEnabled(true) })
+                    QuietButton(text = "全部隐藏", onClick = { vm.setAllWidgetsEnabled(false) })
+                }
+                Spacer(Modifier.height(Spacing.sm))
+                val shown = widgets.filter { w ->
+                    (query.isBlank() || w.label.contains(query.trim(), ignoreCase = true)) &&
+                        when (statusFilter) {
+                            1 -> w.enabled
+                            2 -> !w.enabled
+                            else -> true
+                        }
+                }
+                if (shown.isEmpty()) {
+                    Text("没有符合条件的按钮", style = MaterialTheme.typography.labelSmall, color = Muted)
+                } else {
+                    shown.forEachIndexed { index, w ->
+                        WidgetRow(
+                            widget = w,
+                            onUpdateLive = vm::updateWidgetLive,
+                            onEnabledChange = { vm.setWidgetEnabled(w.id, it) },
+                            onLockChange = vm::setWidgetLocked,
+                            onRemove = { vm.removeWidget(w.id) },
+                        )
+                        if (index != shown.lastIndex) Spacer(Modifier.height(Spacing.md))
+                    }
                 }
             }
         }
@@ -349,12 +400,29 @@ fun OverlayControlScreen(
                 }
             }
             bindings.forEach { b ->
+                // 槽位绑定的是 macroId，对应悬浮按钮固定 id 为 "macro:{macroId}"。
+                // 语音用户按槽位思考，在这里直接给显隐入口，不必去"已创建"列表里找同名按钮。
+                val boundWidget = widgets.firstOrNull { it.id == "macro:${b.macroId}" }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        "槽位 ${b.slot + 1} · ${b.phrase} · 宏 ${b.macroId}",
-                        style = MaterialTheme.typography.labelSmall,
-                        modifier = Modifier.weight(1f),
-                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "槽位 ${b.slot + 1} · ${b.phrase} · 宏 ${b.macroId}",
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                        if (boundWidget == null) {
+                            Text("按钮不存在", style = MaterialTheme.typography.labelSmall, color = Danger)
+                        }
+                    }
+                    if (boundWidget != null) {
+                        TextButton(onClick = {
+                            vm.setWidgetEnabled(boundWidget.id, !boundWidget.enabled)
+                        }) {
+                            Text(
+                                if (boundWidget.enabled) "按钮显示中" else "按钮已隐藏",
+                                color = if (boundWidget.enabled) Brand else Muted,
+                            )
+                        }
+                    }
                     TextButton(onClick = { vm.unbind(b.slot) }) { Text("解绑", color = Danger) }
                 }
             }
@@ -421,9 +489,12 @@ private fun BallSliders(
 private fun WidgetRow(
     widget: OverlayWidget,
     onUpdateLive: (String, Int, Int) -> Unit,
+    onEnabledChange: (Boolean) -> Unit,
     onLockChange: (String, Boolean) -> Unit,
     onRemove: () -> Unit,
 ) {
+    // 折叠：20+ 按钮时默认只显示一行摘要，尺寸/透明度等低频设置展开后再露出。
+    var expanded by remember(widget.id) { mutableStateOf(false) }
     var size by remember(widget.id) { mutableFloatStateOf(widget.sizeDp.toFloat()) }
     var alpha by remember(widget.id) { mutableFloatStateOf(widget.alphaPercent.toFloat()) }
     Column {
@@ -431,33 +502,62 @@ private fun WidgetRow(
             Column(modifier = Modifier.weight(1f)) {
                 Text(widget.label, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
                 Text(
-                    if (widget.kind == com.aixiaohuadb.service.WidgetKind.MACRO) "宏" else "指令",
+                    buildString {
+                        append(if (widget.kind == com.aixiaohuadb.service.WidgetKind.MACRO) "宏" else "指令")
+                        append(" · ${widget.sizeDp}dp · ${widget.alphaPercent}%")
+                        if (widget.locked) append(" · 已锁定")
+                    },
                     style = MaterialTheme.typography.labelSmall,
                     color = Muted,
                 )
             }
-            TextButton(onClick = { onLockChange(widget.id, !widget.locked) }) {
-                Text(if (widget.locked) "已锁定" else "未锁定", color = if (widget.locked) Brand else Muted)
+            // 显隐是高频操作，直接放在标题行；与下面展开区的开关共用同一状态。
+            TextButton(onClick = { onEnabledChange(!widget.enabled) }) {
+                Text(
+                    if (widget.enabled) "显示中" else "已隐藏",
+                    color = if (widget.enabled) Brand else Muted,
+                    style = MaterialTheme.typography.labelSmall,
+                )
             }
-            TextButton(onClick = onRemove) { Text("移除", color = Danger) }
+            TextButton(onClick = { expanded = !expanded }) {
+                Text(if (expanded) "收起" else "设置", style = MaterialTheme.typography.labelSmall, color = Brand)
+            }
+            TextButton(onClick = onRemove) {
+                Text("移除", style = MaterialTheme.typography.labelSmall, color = Danger)
+            }
         }
-        Text("大小 ${size.roundToInt()}dp", style = MaterialTheme.typography.labelSmall, color = Muted)
-        Slider(
-            value = size,
-            onValueChange = {
-                size = it
-                onUpdateLive(widget.id, it.roundToInt(), alpha.roundToInt())
-            },
-            valueRange = MIN_SIZE_DP.toFloat()..MAX_SIZE_DP.toFloat(),
-        )
-        Text("不透明度 ${alpha.roundToInt()}%", style = MaterialTheme.typography.labelSmall, color = Muted)
-        Slider(
-            value = alpha,
-            onValueChange = {
-                alpha = it
-                onUpdateLive(widget.id, size.roundToInt(), it.roundToInt())
-            },
-            valueRange = MIN_ALPHA.toFloat()..MAX_ALPHA.toFloat(),
-        )
+        if (expanded) {
+            // 逐按钮显示开关：关闭只隐藏悬浮件，宏与语音绑定仍在，重新打开恢复原配置。
+            ToggleRow(
+                title = "显示悬浮按钮",
+                subtitle = if (widget.enabled) null else "已隐藏 · 宏与绑定保留",
+                checked = widget.enabled,
+                onCheckedChange = onEnabledChange,
+            )
+            ToggleRow(
+                title = "锁定位置",
+                subtitle = if (widget.locked) "游戏内禁止拖动" else null,
+                checked = widget.locked,
+                onCheckedChange = { onLockChange(widget.id, it) },
+            )
+            Text("大小 ${size.roundToInt()}dp", style = MaterialTheme.typography.labelSmall, color = Muted)
+            Slider(
+                value = size,
+                onValueChange = {
+                    size = it
+                    onUpdateLive(widget.id, it.roundToInt(), alpha.roundToInt())
+                },
+                valueRange = MIN_SIZE_DP.toFloat()..MAX_SIZE_DP.toFloat(),
+            )
+            Text("不透明度 ${alpha.roundToInt()}%", style = MaterialTheme.typography.labelSmall, color = Muted)
+            Slider(
+                value = alpha,
+                onValueChange = {
+                    alpha = it
+                    onUpdateLive(widget.id, size.roundToInt(), it.roundToInt())
+                },
+                valueRange = MIN_ALPHA.toFloat()..MAX_ALPHA.toFloat(),
+            )
+        }
     }
 }
