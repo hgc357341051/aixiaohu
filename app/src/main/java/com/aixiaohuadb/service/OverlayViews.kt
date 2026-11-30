@@ -14,6 +14,7 @@ import android.widget.CheckBox
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.SeekBar
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Switch
 import androidx.core.content.ContextCompat
@@ -155,6 +156,9 @@ internal object OverlayViews {
         val onStartRecord: () -> Unit,
         val onOpenSettings: () -> Unit,
         val onClose: () -> Unit,
+        /** 页签切换/折叠仅改变本 View 内部可见性，回调用于让服务记住状态，跨重建不丢失。 */
+        val onTabChange: (Int) -> Unit = {},
+        val onToggleFold: () -> Unit = {},
     )
 
     /** 面板句柄：滑条文案在拖动中实时更新，不重建面板 */
@@ -189,6 +193,12 @@ internal object OverlayViews {
         statusText: String,
         voicePaused: Boolean,
         voiceEnabled: Boolean,
+        /** 当前页签：0 常用 / 1 指令 / 2 设置。 */
+        panelTab: Int = 0,
+        /** 折叠后只保留标题拖拽条，进一步减少遮挡。 */
+        folded: Boolean = false,
+        /** 内容区高度上限（px）；由服务按屏幕高度计算，横屏也不会溢出。 */
+        maxContentHeightPx: Int = Int.MAX_VALUE,
         cbs: PanelCallbacks,
     ): PanelHolder {
         val root = LinearLayout(context).apply {
@@ -209,7 +219,7 @@ internal object OverlayViews {
             setPadding(0, dp(context, 12f), 0, dp(context, 4f))
         }
 
-        // 头部：标题 + 模式徽标 + 关闭
+        // 头部：标题 + 模式徽标 + 折叠 + 关闭。折叠后仅留此条，拖拽把手始终可用。
         val header = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
         header.addView(text("悬浮控制", 15f, INK, bold = true).apply {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
@@ -223,26 +233,86 @@ internal object OverlayViews {
             setPadding(dp(context, 8f), dp(context, 3f), dp(context, 8f), dp(context, 3f))
         }
         header.addView(modeBadge)
+        // 折叠开关：收起后只剩标题条，横屏几乎不遮挡。
+        header.addView(text(if (folded) "▸" else "▾", 15f, MUTED, bold = true).apply {
+            tag = "panel_fold"
+            setPadding(dp(context, 12f), 0, 0, 0)
+            setOnClickListener { cbs.onToggleFold() }
+        })
         header.addView(text("✕", 15f, MUTED, bold = true).apply {
             tag = "panel_close"
             setPadding(dp(context, 12f), 0, 0, 0)
             setOnClickListener { cbs.onClose() }
         })
-        // 头部整行作为拖动把手；关闭按钮区域单独放行点击。
+        // 头部整行作为拖动把手；关闭/折叠按钮区域单独放行点击。
         header.tag = "panel_drag_handle"
         root.addView(header)
 
         // 状态行：语音 / 游戏 / 执行链真实状态
         val statusView = text(statusText, 11f, MUTED).apply {
-            setPadding(0, dp(context, 8f), 0, 0)
+            setPadding(0, dp(context, 6f), 0, 0)
         }
         root.addView(statusView)
 
-        // 模式切换：语音识别 / 无障碍 / ADB 三值并列；语音未开启时只作为开启入口
-        root.addView(sectionLabel("执行模式"))
+        // 页签栏：常用 / 指令 / 设置，把原本纵向堆叠的分区拆成三页。
+        val tabBar = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(context, 10f), 0, 0)
+        }
+        val tabLabels = listOf("常用", "指令", "设置")
+        tabLabels.forEachIndexed { index, label ->
+            val active = index == panelTab
+            tabBar.addView(text(label, 12f, if (active) Color.WHITE else MUTED, bold = active).apply {
+                background = rounded(
+                    context, 10f,
+                    if (active) 0xFF0E7490.toInt() else 0xFF1A2536.toInt(),
+                    if (active) PANEL_STROKE_BRIGHT else PANEL_STROKE,
+                )
+                gravity = Gravity.CENTER
+                setPadding(dp(context, 4f), dp(context, 6f), dp(context, 4f), dp(context, 6f))
+                setOnClickListener { if (!active) cbs.onTabChange(index) }
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    if (index > 0) setMargins(dp(context, 6f), 0, 0, 0)
+                }
+            })
+        }
+        root.addView(tabBar)
+
+        // 内容区：三页共享一个高度受限的 ScrollView，横屏内容超出时滚动而非溢出屏幕。
+        val contentScroll = ScrollView(context).apply {
+            isVerticalScrollBarEnabled = true
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                maxContentHeightPx.coerceAtMost(Int.MAX_VALUE),
+            ).apply { setMargins(0, dp(context, 8f), 0, 0) }
+        }
+        val pages = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        contentScroll.addView(pages)
+
+        fun actionButton(label: String, onClick: () -> Unit): TextView =
+            text(label, 12f, INK).apply {
+                background = rounded(context, 10f, 0xFF1A2536.toInt(), PANEL_STROKE)
+                setPadding(dp(context, 12f), dp(context, 6f), dp(context, 6f), dp(context, 6f))
+                setOnClickListener { onClick() }
+            }
+        fun smallChip(label: String, active: Boolean, onClick: () -> Unit): TextView =
+            text(label, 10f, if (active) Color.WHITE else MUTED, bold = active).apply {
+                background = rounded(
+                    context, 9f,
+                    if (active) 0xFF0E7490.toInt() else 0xFF1A2536.toInt(),
+                    if (active) PANEL_STROKE_BRIGHT else PANEL_STROKE,
+                )
+                gravity = Gravity.CENTER
+                setPadding(dp(context, 6f), dp(context, 4f), dp(context, 6f), dp(context, 4f))
+                setOnClickListener { onClick() }
+            }
+
+        // ---- 页 0：常用（执行模式 + 快捷操作） ----
+        val pageCommon = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        pageCommon.addView(sectionLabel("执行模式"))
         val modeRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(0, dp(context, 12f), 0, 0)
+            setPadding(0, dp(context, 8f), 0, 0)
         }
         fun modeButton(label: String, target: ControlMode, enabled: Boolean = true): TextView = text(label, 11f,
             if (mode == target) Color.WHITE else if (enabled) MUTED else BALL_MODE_DISABLED, bold = mode == target).apply {
@@ -264,18 +334,39 @@ internal object OverlayViews {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
         modeRow.addView(modeButton("无障碍", ControlMode.ACCESSIBILITY).apply {
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                setMargins(dp(context, 6f), 0, 0, 0)
-            }
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(dp(context, 6f), 0, 0, 0) }
         })
         modeRow.addView(modeButton("ADB", ControlMode.ADB).apply {
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                setMargins(dp(context, 6f), 0, 0, 0)
-            }
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(dp(context, 6f), 0, 0, 0) }
         })
-        root.addView(modeRow)
+        pageCommon.addView(modeRow)
+        pageCommon.addView(sectionLabel("快捷操作"))
+        val voiceRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(context, 8f), 0, 0)
+        }
+        voiceRow.addView(actionButton(if (voicePaused) "恢复语音" else "暂停语音",
+            if (voicePaused) cbs.onResumeVoice else cbs.onPauseVoice).apply {
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        voiceRow.addView(actionButton("打开设置", cbs.onOpenSettings).apply {
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(dp(context, 8f), 0, 0, 0) }
+        })
+        voiceRow.visibility = if (mode == ControlMode.VOICE) View.VISIBLE else View.GONE
+        pageCommon.addView(voiceRow)
+        val recordRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(context, 8f), 0, 0)
+        }
+        recordRow.addView(actionButton("开始录制", cbs.onStartRecord).apply {
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        pageCommon.addView(recordRow)
+        pages.addView(pageCommon)
 
-        root.addView(sectionLabel("目标 · ${targets.size - 1} 个按钮"))
+        // ---- 页 1：指令（目标筛选 + 外观 + 位置显隐） ----
+        val pageTargets = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        pageTargets.addView(sectionLabel("目标 · ${targets.size - 1} 个按钮"))
         fun filterChip(label: String, index: Int): TextView = text(label, 11f,
             if (targetFilter == index) Color.WHITE else MUTED, bold = targetFilter == index).apply {
             background = rounded(
@@ -295,9 +386,9 @@ internal object OverlayViews {
                 }
             })
         }
-        root.addView(filterRow)
+        pageTargets.addView(filterRow)
 
-        // 目标 chips
+        // 目标 chips：横向滚动，20+ 按钮也不撑高面板。
         val chips = HorizontalScrollView(context).apply {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -310,24 +401,22 @@ internal object OverlayViews {
             val chip = text(label, 12f, if (selected) Color.WHITE else MUTED).apply {
                 background = rounded(context, 14f, if (selected) 0xFF0E7490.toInt() else 0xFF1A2536.toInt(), PANEL_STROKE)
                 setPadding(dp(context, 10f), dp(context, 4f), dp(context, 10f), dp(context, 4f))
-                val lp = LinearLayout.LayoutParams(
+                layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
                 ).apply { setMargins(0, 0, dp(context, 6f), 0) }
-                layoutParams = lp
                 setOnClickListener { cbs.onSelectTarget(id) }
             }
             chipRow.addView(chip)
         }
         chips.addView(chipRow)
-        root.addView(chips)
+        pageTargets.addView(chips)
 
-        // 大小滑条
-        root.addView(sectionLabel("外观 · 实时生效"))
+        pageTargets.addView(sectionLabel("外观 · 实时生效"))
         val sizeLabel = text("大小 ${sizeDp}dp", 12f, MUTED).apply {
-            setPadding(0, dp(context, 10f), 0, 0)
+            setPadding(0, dp(context, 8f), 0, 0)
         }
-        root.addView(sizeLabel)
-        root.addView(SeekBar(context).apply {
+        pageTargets.addView(sizeLabel)
+        pageTargets.addView(SeekBar(context).apply {
             max = OverlayWidget.MAX_SIZE_DP - OverlayWidget.MIN_SIZE_DP
             progress = sizeDp - OverlayWidget.MIN_SIZE_DP
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
@@ -338,13 +427,11 @@ internal object OverlayViews {
                 override fun onStopTrackingTouch(sb: SeekBar?) = Unit
             })
         })
-
-        // 透明度滑条
         val alphaLabel = text("不透明度 $alphaPercent%", 12f, MUTED).apply {
-            setPadding(0, dp(context, 8f), 0, 0)
+            setPadding(0, dp(context, 6f), 0, 0)
         }
-        root.addView(alphaLabel)
-        root.addView(SeekBar(context).apply {
+        pageTargets.addView(alphaLabel)
+        pageTargets.addView(SeekBar(context).apply {
             max = OverlayWidget.MAX_ALPHA - OverlayWidget.MIN_ALPHA
             progress = alphaPercent - OverlayWidget.MIN_ALPHA
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
@@ -356,96 +443,18 @@ internal object OverlayViews {
             })
         })
 
-        // 延迟策略：与宏工作台共用 OverlayStore.delayProfile，改完立即影响下一次点击。
-        root.addView(sectionLabel(if (selectedId == null) "延迟 · 选中宏按钮后可设置" else "延迟 · 快捷同步"))
-        if (selectedId != null) {
-            fun smallChip(label: String, active: Boolean, onClick: () -> Unit): TextView =
-                text(label, 10f, if (active) Color.WHITE else MUTED, bold = active).apply {
-                    background = rounded(
-                        context, 9f,
-                        if (active) 0xFF0E7490.toInt() else 0xFF1A2536.toInt(),
-                        if (active) PANEL_STROKE_BRIGHT else PANEL_STROKE,
-                    )
-                    gravity = Gravity.CENTER
-                    setPadding(dp(context, 6f), dp(context, 4f), dp(context, 6f), dp(context, 4f))
-                    setOnClickListener { onClick() }
-                }
-
-            val modeRowDelay = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
-            listOf(
-                "保留" to MacroDelayMode.KEEP,
-                "统一" to MacroDelayMode.UNIFIED,
-                "快捷" to MacroDelayMode.QUICK,
-            ).forEachIndexed { index, (label, target) ->
-                modeRowDelay.addView(
-                    smallChip(label, delayProfile.mode == target) { cbs.onDelayModeChange(target) }.apply {
-                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                            if (index > 0) setMargins(dp(context, 6f), 0, 0, 0)
-                        }
-                    },
-                )
-            }
-            root.addView(modeRowDelay)
-
-            val quickRow = LinearLayout(context).apply {
-                orientation = LinearLayout.HORIZONTAL
-                setPadding(0, dp(context, 6f), 0, 0)
-            }
-            MACRO_QUICK_DELAYS_MS.forEachIndexed { index, ms ->
-                quickRow.addView(
-                    smallChip(
-                        formatDelayMs(ms),
-                        delayProfile.mode == MacroDelayMode.QUICK && delayProfile.quickMs == ms,
-                    ) { cbs.onQuickDelayMsChange(ms) }.apply {
-                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                            if (index > 0) setMargins(dp(context, 4f), 0, 0, 0)
-                        }
-                    },
-                )
-            }
-            root.addView(quickRow)
-
-            if (delayProfile.mode == MacroDelayMode.UNIFIED) {
-                val unifiedRow = LinearLayout(context).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    setPadding(0, dp(context, 6f), 0, 0)
-                }
-                unifiedRow.addView(smallChip("−0.1 秒", false) {
-                    cbs.onUnifiedDelayMsChange((delayProfile.unifiedMs - 100L).coerceAtLeast(0L))
-                })
-                unifiedRow.addView(text(formatDelayMs(delayProfile.unifiedMs), 11f, PANEL_STROKE_BRIGHT, bold = true).apply {
-                    gravity = Gravity.CENTER
-                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-                })
-                unifiedRow.addView(smallChip("+0.1 秒", false) {
-                    cbs.onUnifiedDelayMsChange((delayProfile.unifiedMs + 100L).coerceAtMost(60_000L))
-                })
-                root.addView(unifiedRow)
-            }
-            root.addView(text(
-                when (delayProfile.mode) {
-                    MacroDelayMode.KEEP -> "沿用录制间隔；快捷档位可直接覆盖"
-                    MacroDelayMode.UNIFIED -> "所有步骤统一为同一秒数，宏工作台同步显示"
-                    MacroDelayMode.QUICK -> "快捷档位已同步到宏工作台，下一次点击即生效"
-                },
-                10f, MUTED,
-            ).apply { setPadding(0, dp(context, 5f), 0, 0) })
-        }
-
-        // 位置锁定
-        root.addView(sectionLabel("位置与显隐"))
+        pageTargets.addView(sectionLabel("位置与显隐"))
         val lockRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(0, dp(context, 10f), 0, 0)
+            setPadding(0, dp(context, 8f), 0, 0)
         }
         lockRow.addView(text("锁定位置（游戏内防误拖）", 12f, INK).apply {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
         lockRow.addView(Switch(context).apply { isChecked = locked; setOnCheckedChangeListener { _, c -> cbs.onLockChange(c) } })
-        root.addView(lockRow)
+        pageTargets.addView(lockRow)
 
-        // 显隐：选中悬浮球时控球，选中宏按钮时控该按钮。
-        // 隐藏宏按钮只移除悬浮件，宏与语音绑定保留，再从 chips 选中即可恢复。
+        // 显隐：选中悬浮球时控球，选中宏按钮时控该按钮；隐藏只移除悬浮件，宏与绑定保留。
         val visRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, dp(context, 6f), 0, 0)
@@ -461,46 +470,88 @@ internal object OverlayViews {
             isChecked = visChecked
             setOnCheckedChangeListener { _, c -> visChanged(c) }
         })
-        root.addView(visRow)
+        pageTargets.addView(visRow)
+        pages.addView(pageTargets)
 
-        root.addView(sectionLabel("快捷操作"))
-        // 语音控制行（暂停/恢复只在语音模式有意义）
-        val voiceRow = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(0, dp(context, 10f), 0, 0)
+        // ---- 页 2：设置（延迟策略 + 高级入口） ----
+        val pageSettings = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        pageSettings.addView(sectionLabel("延迟 · 快捷同步"))
+        val modeRowDelay = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+        listOf(
+            "保留" to MacroDelayMode.KEEP,
+            "统一" to MacroDelayMode.UNIFIED,
+            "快捷" to MacroDelayMode.QUICK,
+        ).forEachIndexed { index, (label, target) ->
+            modeRowDelay.addView(
+                smallChip(label, delayProfile.mode == target) { cbs.onDelayModeChange(target) }.apply {
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        if (index > 0) setMargins(dp(context, 6f), 0, 0, 0)
+                    }
+                },
+            )
         }
-        fun actionButton(label: String, onClick: () -> Unit): TextView =
-            text(label, 12f, INK).apply {
-                background = rounded(context, 10f, 0xFF1A2536.toInt(), PANEL_STROKE)
-                setPadding(dp(context, 12f), dp(context, 6f), dp(context, 12f), dp(context, 6f))
-                setOnClickListener { onClick() }
-            }
-        voiceRow.addView(actionButton(if (voicePaused) "恢复语音" else "暂停语音",
-            if (voicePaused) cbs.onResumeVoice else cbs.onPauseVoice).apply {
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        })
-        voiceRow.addView(actionButton("打开设置", cbs.onOpenSettings).apply {
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                setMargins(dp(context, 8f), 0, 0, 0)
-            }
-        })
-        voiceRow.visibility = if (mode == ControlMode.VOICE) View.VISIBLE else View.GONE
-        root.addView(voiceRow)
+        pageSettings.addView(modeRowDelay)
 
-        // 操作行：录制（两种模式都可用）+ 关闭
-        val actionRow = LinearLayout(context).apply {
+        val quickRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(0, dp(context, 8f), 0, 0)
+            setPadding(0, dp(context, 6f), 0, 0)
         }
-        actionRow.addView(actionButton("开始录制", cbs.onStartRecord).apply {
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        })
-        actionRow.addView(actionButton("关闭面板", cbs.onClose).apply {
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                setMargins(dp(context, 8f), 0, 0, 0)
+        MACRO_QUICK_DELAYS_MS.forEachIndexed { index, ms ->
+            quickRow.addView(
+                smallChip(
+                    formatDelayMs(ms),
+                    delayProfile.mode == MacroDelayMode.QUICK && delayProfile.quickMs == ms,
+                ) { cbs.onQuickDelayMsChange(ms) }.apply {
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        if (index > 0) setMargins(dp(context, 4f), 0, 0, 0)
+                    }
+                },
+            )
+        }
+        pageSettings.addView(quickRow)
+
+        if (delayProfile.mode == MacroDelayMode.UNIFIED) {
+            val unifiedRow = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(0, dp(context, 6f), 0, 0)
             }
+            unifiedRow.addView(smallChip("−0.1 秒", false) {
+                cbs.onUnifiedDelayMsChange((delayProfile.unifiedMs - 100L).coerceAtLeast(0L))
+            })
+            unifiedRow.addView(text(formatDelayMs(delayProfile.unifiedMs), 11f, PANEL_STROKE_BRIGHT, bold = true).apply {
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            unifiedRow.addView(smallChip("+0.1 秒", false) {
+                cbs.onUnifiedDelayMsChange((delayProfile.unifiedMs + 100L).coerceAtMost(60_000L))
+            })
+            pageSettings.addView(unifiedRow)
+        }
+        pageSettings.addView(text(
+            when (delayProfile.mode) {
+                MacroDelayMode.KEEP -> "沿用录制间隔；快捷档位可直接覆盖"
+                MacroDelayMode.UNIFIED -> "所有步骤统一为同一秒数，宏工作台同步显示"
+                MacroDelayMode.QUICK -> "快捷档位已同步到宏工作台，下一次点击即生效"
+            },
+            10f, MUTED,
+        ).apply { setPadding(0, dp(context, 5f), 0, 0) })
+        pageSettings.addView(sectionLabel("更多"))
+        pageSettings.addView(actionButton("打开完整设置", cbs.onOpenSettings).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { setMargins(0, dp(context, 8f), 0, 0) }
         })
-        root.addView(actionRow)
+        pages.addView(pageSettings)
+
+        root.addView(contentScroll)
+        // 按页签/折叠状态决定可见性：折叠时只留标题拖拽条；未折叠时只显示当前页。
+        val showBody = !folded
+        statusView.visibility = if (showBody) View.VISIBLE else View.GONE
+        tabBar.visibility = if (showBody) View.VISIBLE else View.GONE
+        contentScroll.visibility = if (showBody) View.VISIBLE else View.GONE
+        pageCommon.visibility = if (showBody && panelTab == 0) View.VISIBLE else View.GONE
+        pageTargets.visibility = if (showBody && panelTab == 1) View.VISIBLE else View.GONE
+        pageSettings.visibility = if (showBody && panelTab == 2) View.VISIBLE else View.GONE
         return PanelHolder(root, header, sizeLabel, alphaLabel, statusView, voiceRow)
     }
 

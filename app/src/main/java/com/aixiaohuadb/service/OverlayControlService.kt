@@ -76,6 +76,9 @@ class OverlayControlService : Service() {
     private var panelGeneration = 0
     /** 目标筛选：0 全部 / 1 显示中 / 2 已隐藏 */
     private var panelTargetFilter = 0
+    /** 当前页签：0 常用 / 1 指令 / 2 设置；折叠状态；均跨面板重建保留。 */
+    private var panelTab = 0
+    private var panelFolded = false
     /** 用户拖动过面板后记住位置，重建面板不再跳回悬浮球旁边。 */
     private var panelUserPosition: Pair<Int, Int>? = null
     private var accessibilityRecorder: AccessibilityRecorder? = null
@@ -689,6 +692,7 @@ class OverlayControlService : Service() {
     private fun buildPanel() {
         removePanelView()
         val generation = panelGeneration
+        val (screenW, screenH) = screenSize()
         // 直接读 Store 最新值：显隐开关会立即改 widgets，而服务缓存 widgets 由 combine collect 异步刷新，
         // 重建面板时读缓存会拿到旧状态（chips 文案与开关回显不一致）。
         val currentWidgets = OverlayStore.widgets.value
@@ -723,12 +727,22 @@ class OverlayControlService : Service() {
             VoiceState.PAUSED, VoiceState.MANUAL_SILENT, VoiceState.RECOG_OFF, VoiceState.ERROR -> true
             else -> false
         }
+        // 横屏可用高度小：内容区限制为屏高的 62%（最小 180px），再扣掉标题/页签/内边距，
+        // 超出在面板内滚动而非溢出屏幕。
+        val maxBodyH = (screenH - dp(120f)).coerceAtLeast(dp(140f))
+        val maxContentH = minOf(
+            OverlayGestures.panelContentMaxHeightPx(screenH, 0.62f, dp(180f)),
+            maxBodyH,
+        )
         panelHolder = OverlayViews.createPanel(
-            this, targets, selectedTargetId, sizeDp, alpha, locked, ballCfg.visible,
-            selectedWidget?.enabled ?: true,
-            panelTargetFilter, OverlayStore.delayProfile.value,
-            controlMode, buildStatusText(), voicePaused, voiceEnabled,
-            OverlayViews.PanelCallbacks(
+            context = this, targets = targets, selectedId = selectedTargetId,
+            sizeDp = sizeDp, alphaPercent = alpha, locked = locked, ballVisible = ballCfg.visible,
+            widgetVisible = selectedWidget?.enabled ?: true,
+            targetFilter = panelTargetFilter, delayProfile = OverlayStore.delayProfile.value,
+            mode = controlMode, statusText = buildStatusText(), voicePaused = voicePaused,
+            voiceEnabled = voiceEnabled, panelTab = panelTab, folded = panelFolded,
+            maxContentHeightPx = maxContentH,
+            cbs = OverlayViews.PanelCallbacks(
                 onSelectTarget = { id ->
                     selectedTargetId = id
                     buildPanel()
@@ -808,15 +822,24 @@ class OverlayControlService : Service() {
                     }
                 },
                 onClose = { closePanel() },
+                onTabChange = { tab ->
+                    // 页签状态跨重建保留：重建后仍停在用户刚才查看的页。
+                    panelTab = tab
+                    buildPanel()
+                },
+                onToggleFold = {
+                    // 折叠只收起内容，面板位置保持不变。
+                    panelFolded = !panelFolded
+                    buildPanel()
+                },
             ),
         )
         // 相对悬浮球定位：球在左半屏则面板放其右侧，反之放左侧；垂直以球为中心并夹在屏内
-        val panelWidth = dp(264f)
-        val (screenW, screenH) = screenSize()
+        val panelWidth = minOf(dp(264f), (screenW - dp(16f)).coerceAtLeast(1))
+        val gap = dp(12f)
         val ballRect = ballPair?.second
         val ballCx = if (ballRect != null) ballRect.x + ballRect.width / 2 else screenW / 2
         val ballCy = if (ballRect != null) ballRect.y + ballRect.height / 2 else screenH / 2
-        val gap = dp(12f)
         val saved = panelUserPosition
         var px = if (saved != null) saved.first else if (ballCx < screenW / 2) ballCx + gap else ballCx - gap - panelWidth
         px = px.coerceIn(dp(8f), (screenW - panelWidth - dp(8f)).coerceAtLeast(dp(8f)))
@@ -858,8 +881,8 @@ class OverlayControlService : Service() {
     }
 
     /**
-     * 面板拖动只绑定头部，手势/滑条/开关区域完全不受影响。
-     * 边界只做 clamp；松手位置写回 panelUserPosition，重建面板也不会跳回球旁。
+     * 面板拖动只绑定头部，手势/滑条/开关区域完全不受影响；折叠/关闭按钮区域单独放行点击。
+     * 边界做 clamp，松手时面板可轻微吸附到左右边缘；指令按钮不调用这里，保持完全自由拖动。
      */
     private fun bindPanelDrag(root: View, handle: View, params: WindowManager.LayoutParams) {
         var downRawX = 0f
@@ -869,14 +892,17 @@ class OverlayControlService : Service() {
         var dragging = false
         val slop = ViewConfiguration.get(this).scaledTouchSlop
         val close: View? = handle.findViewWithTag("panel_close")
+        val fold: View? = handle.findViewWithTag("panel_fold")
+        val hitMargin = dp(4f)
+        fun onHeaderControl(x: Float, y: Float): Boolean =
+            listOfNotNull(close, fold).any { child ->
+                x >= child.left - hitMargin && x <= child.right + hitMargin &&
+                    y >= child.top - hitMargin && y <= child.bottom + hitMargin
+            }
         handle.setOnTouchListener { _, e ->
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    if (close != null && e.x >= close.left && e.x <= close.right &&
-                        e.y >= close.top && e.y <= close.bottom
-                    ) {
-                        return@setOnTouchListener false
-                    }
+                    if (onHeaderControl(e.x, e.y)) return@setOnTouchListener false
                     downRawX = e.rawX; downRawY = e.rawY
                     startX = params.x; startY = params.y
                     dragging = false
@@ -888,8 +914,9 @@ class OverlayControlService : Service() {
                         params.x = startX + (e.rawX - downRawX).toInt()
                         params.y = startY + (e.rawY - downRawY).toInt()
                         val (screenW, screenH) = screenSize()
+                        val viewH = if (params.height > 0) params.height else root.height.coerceAtLeast(1)
                         val (x, y) = OverlayGestures.clampPosition(
-                            params.x, params.y, params.width, params.height, screenW, screenH,
+                            params.x, params.y, params.width, viewH, screenW, screenH,
                         )
                         params.x = x; params.y = y
                         runCatching { windowManager.updateViewLayout(root, params) }
@@ -897,7 +924,21 @@ class OverlayControlService : Service() {
                     true
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    if (dragging) panelUserPosition = params.x to params.y
+                    if (dragging) {
+                        if (e.actionMasked == MotionEvent.ACTION_UP) {
+                            // 面板允许边缘吸附；阈值内才吸，中间松手保持原位。
+                            val (screenW, _) = screenSize()
+                            params.x = OverlayGestures.snapPanelX(
+                                params.x,
+                                params.width,
+                                screenW,
+                                dp(12f),
+                                dp(96f),
+                            )
+                            runCatching { windowManager.updateViewLayout(root, params) }
+                        }
+                        panelUserPosition = params.x to params.y
+                    }
                     dragging = false
                     true
                 }

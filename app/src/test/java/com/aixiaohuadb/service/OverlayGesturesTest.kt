@@ -34,4 +34,19 @@ class OverlayGesturesTest {
         assertEquals(true, OverlayGestures.exceededSlop(10f, 0f, 8f))
         assertEquals(false, OverlayGestures.exceededSlop(3f, 4f, 6f))
     }
+
+    @Test
+    fun `panel snap only near edges and keeps center position`() {
+        // 宽度 200，屏宽 1080，maxX=880，margin=16，threshold=100
+        assertEquals(16, OverlayGestures.snapPanelX(60, 200, 1080, 16, 100))
+        assertEquals(864, OverlayGestures.snapPanelX(1000, 200, 1080, 16, 100))
+        // 中间区域原样返回，不再"自动靠右"
+        assertEquals(480, OverlayGestures.snapPanelX(480, 200, 1080, 16, 100))
+    }
+
+    @Test
+    fun `panel content height ratio is clamped`() {
+        assertEquals(500, OverlayGestures.panelContentMaxHeightPx(1000, 0.5f, 200))
+        assertEquals(200, OverlayGestures.panelContentMaxHeightPx(100, 0.5f, 200))
+    }
 }
