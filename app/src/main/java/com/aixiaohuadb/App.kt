@@ -22,7 +22,7 @@ class App : Application() {
         // OverlayStore.init 恢复模式时钩子必定已就位，只收敛内存状态不启动服务。
         OverlayStore.setModeApplier { mode, fromRestore -> container.applyControlMode(mode, fromRestore) }
         container.initialize()
-        // 悬浮控制中心配置提前加载（含旧 quick_buttons 数据迁移），Service 与设置页共享
+        // 悬浮控制中心配置提前加载，Service 与设置页共享同一实例
         OverlayStore.init(this)
         // 保活锚点最后启动：等待 OverlayStore 恢复完成后再决定是否对齐服务
         KeepAliveManager.init(this)

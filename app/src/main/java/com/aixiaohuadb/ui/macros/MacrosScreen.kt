@@ -197,7 +197,6 @@ fun MacrosScreen(
     }
 }
 
-@Suppress("DEPRECATION")
 private fun missionSummary(steps: List<com.aixiaohuadb.exec.ExecStep>): String =
     steps.take(4).joinToString(" · ") { step ->
         when (step) {
@@ -226,7 +225,7 @@ internal fun formatMacroDuration(ms: Long): String = when {
     else -> "${(ms / 1000.0).roundToInt()} 秒"
 }
 
-/** 创建时间相对文案；createdAt 缺失（旧数据为 0）时如实说明 */
+/** 创建时间相对文案；createdAt 为 0 时如实说明 */
 private fun relativeDayLabel(createdAt: Long): String {
     if (createdAt <= 0L) return "创建时间未知"
     val zone = ZoneId.systemDefault()

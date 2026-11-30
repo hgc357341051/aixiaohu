@@ -46,6 +46,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * 统一悬浮控制中心：悬浮球（语音入口）+ 指令按钮 + 自定义宏按钮 + 游戏内调节面板 + 逐点录制备份。
@@ -55,7 +56,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * 不会经历"先出现一帧再被前台事件移除"的闪烁。球/按钮均以幂等对齐方式渲染，
  * 目标态未变绝不触碰 WindowManager。常驻服务用低优先级前台通知保活，
  * 避免进入游戏后进程被回收导致 onDestroy 拆掉全部悬浮件。
- * 执行：MACRO → MacroResolver（COMMAND 仅兼容反序列化，不执行）；全局 CAS 执行锁防连点；
+ * 执行：悬浮按钮 → MacroResolver（仅自定义宏）→ 手动执行链；全局 CAS 执行锁防连点。
  * 反馈用按钮自身闪色（绿成功 / 红失败）替代 Toast。
  */
 class OverlayControlService : Service() {
@@ -183,6 +184,13 @@ class OverlayControlService : Service() {
             ACTION_START_SMART_RECORD -> startRecordingSmart()
             ACTION_START_ADB_RECORD -> startAdbRecording()
             ACTION_REFRESH -> refreshOverlay()
+            ACTION_OPEN_PANEL -> {
+                // 面板关闭后仍可从通知恢复：即使悬浮球被隐藏，也直接重建面板。
+                if (!OverlayStore.overlayEnabled.value) OverlayStore.setOverlayEnabled(true)
+                refreshOverlay()
+                if (!panelOpen) openPanel()
+                updateOverlayNotification()
+            }
             ACTION_DISABLE -> {
                 OverlayStore.setOverlayEnabled(false)
                 stopSelf()
@@ -270,15 +278,39 @@ class OverlayControlService : Service() {
         val open = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java), flags,
         )
+        val openPanel = PendingIntent.getService(
+            this, 2, Intent(this, OverlayControlService::class.java).setAction(ACTION_OPEN_PANEL), flags,
+        )
+        val settings = PendingIntent.getActivity(
+            this, 3,
+            Intent(this, MainActivity::class.java)
+                .putExtra(EXTRA_START_ROUTE, ROUTE_OVERLAY)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            flags,
+        )
         val disable = PendingIntent.getService(
             this, 1, Intent(this, OverlayControlService::class.java).setAction(ACTION_DISABLE), flags,
         )
         return Notification.Builder(this, OVERLAY_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_overlay_controller_silhouette)
             .setContentTitle("小胡 · 悬浮控制")
-            .setContentText("全局悬浮球已开启，可随时展开面板")
+            .setContentText(if (panelOpen) "面板已展开 · 可随时收起或进入设置" else "面板已收起 · 点「展开面板」重新打开")
             .setContentIntent(open)
             .setOngoing(true)
+            .addAction(
+                Notification.Action.Builder(
+                    Icon.createWithResource(this, R.drawable.ic_overlay_controller_silhouette),
+                    "展开面板",
+                    openPanel,
+                ).build(),
+            )
+            .addAction(
+                Notification.Action.Builder(
+                    Icon.createWithResource(this, android.R.drawable.ic_menu_manage),
+                    "悬浮设置",
+                    settings,
+                ).build(),
+            )
             .addAction(
                 Notification.Action.Builder(
                     Icon.createWithResource(this, android.R.drawable.ic_delete),
@@ -287,6 +319,14 @@ class OverlayControlService : Service() {
                 ).build(),
             )
             .build()
+    }
+
+    /** 面板开合后刷新通知文案；失败只记日志，不影响悬浮件本身。 */
+    private fun updateOverlayNotification() {
+        runCatching {
+            NotificationManagerCompat.from(this)
+                .notify(OVERLAY_NOTIFICATION_ID, buildOverlayNotification())
+        }.onFailure { Log.w("OverlayControl", "update notification failed", it) }
     }
 
     // ---------------- 统一渲染 ----------------
@@ -434,7 +474,35 @@ class OverlayControlService : Service() {
         WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
             WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
         PixelFormat.TRANSLUCENT,
-    ).apply { gravity = Gravity.TOP or Gravity.START }
+    ).apply {
+        gravity = Gravity.TOP or Gravity.START
+        // 回放期间新建的悬浮件也必须立即透传触摸，否则点击仍会落到自身。
+        if (isMacroPlaybackActive()) {
+            flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        }
+    }
+
+    /**
+     * 防误触闸门：宏点击派发期间把全部悬浮窗口设为 NOT_TOUCHABLE，
+     * 让 ADB input tap / 无障碍手势落到目标应用，而不是悬浮球、指令按钮或面板自身。
+     * 只改 flags 不 removeView：位置、显隐、拖拽状态全部保留，回放结束原样恢复。
+     */
+    private fun setOverlayTouchPassThrough(blocked: Boolean) {
+        val flag = WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        fun apply(view: View?, params: WindowManager.LayoutParams?) {
+            if (view == null || params == null) return
+            val next = if (blocked) params.flags or flag else params.flags and flag.inv()
+            if (next == params.flags) return
+            params.flags = next
+            runCatching { windowManager.updateViewLayout(view, params) }
+        }
+        apply(ballPair?.first, ballPair?.second)
+        buttonViews.values.forEach { (view, params) -> apply(view, params) }
+        apply(panelHolder?.root, panelParams)
+        apply(adbChipView, adbChipParams)
+        apply(namingView, namingParams)
+        apply(confirmView, confirmParams)
+    }
 
     // ---------------- 悬浮球手势 ----------------
 
@@ -461,7 +529,7 @@ class OverlayControlService : Service() {
             }
 
             override fun onLongPress(e: MotionEvent) {
-                // 长按同样是面板入口，兼容从旧版本迁移过来的操作习惯
+                // 长按同样作为面板入口，给单手操作留一个备用手势。
                 openPanel()
             }
         })
@@ -584,14 +652,9 @@ class OverlayControlService : Service() {
             return
         }
         val container = (application as App).container
-        val action = when (w.kind) {
-            // 固定指令已删除；旧 COMMAND 控件只反序列化兼容，点击一律拒绝
-            WidgetKind.COMMAND -> null
-            WidgetKind.MACRO -> OverlayStore.macroByWidgetId(w.id)?.let { macro ->
-                // 策略在点击瞬间套用：游戏面板里改快捷档位后，下一次点击就是新节奏。
-                val effective = macro.copy(steps = macro.steps.withDelayProfile(OverlayStore.delayProfile.value))
-                MacroResolver.buildCommandAction(effective)
-            }
+        val action = OverlayStore.macroByWidgetId(w.id)?.let { macro ->
+            // 延迟已下沉到每条指令并随宏保存；点击回放不再读取任何全局覆盖。
+            MacroResolver.buildCommandAction(macro)
         }
         if (action == null) {
             Toast.makeText(this, "宏不存在，请重新录制", Toast.LENGTH_SHORT).show()
@@ -687,6 +750,7 @@ class OverlayControlService : Service() {
         selectedTargetId = null
         buildPanel()
         reconcile()
+        updateOverlayNotification()
     }
 
     private fun buildPanel() {
@@ -738,7 +802,7 @@ class OverlayControlService : Service() {
             context = this, targets = targets, selectedId = selectedTargetId,
             sizeDp = sizeDp, alphaPercent = alpha, locked = locked, ballVisible = ballCfg.visible,
             widgetVisible = selectedWidget?.enabled ?: true,
-            targetFilter = panelTargetFilter, delayProfile = OverlayStore.delayProfile.value,
+            targetFilter = panelTargetFilter,
             mode = controlMode, statusText = buildStatusText(), voicePaused = voicePaused,
             voiceEnabled = voiceEnabled, panelTab = panelTab, folded = panelFolded,
             maxContentHeightPx = maxContentH,
@@ -785,18 +849,6 @@ class OverlayControlService : Service() {
                     // reconcile 不会重建面板；主动重建以同步 chips 的"（隐藏）"后缀与开关回显。
                     buildPanel()
                 },
-                onDelayModeChange = { mode ->
-                    OverlayStore.setDelayMode(mode)
-                    buildPanel()
-                },
-                onUnifiedDelayMsChange = { ms ->
-                    OverlayStore.setUnifiedDelayMs(ms)
-                    buildPanel()
-                },
-                onQuickDelayMsChange = { ms ->
-                    OverlayStore.setQuickDelayMs(ms)
-                    buildPanel()
-                },
                 onModeChange = { mode -> OverlayStore.setControlMode(mode) },
                 onVoiceBlocked = { showVoiceConfirm() },
                 onPauseVoice = {
@@ -817,7 +869,8 @@ class OverlayControlService : Service() {
                     runCatching {
                         startActivity(
                             Intent(this, MainActivity::class.java)
-                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                .putExtra(EXTRA_START_ROUTE, ROUTE_OVERLAY)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
                         )
                     }
                 },
@@ -970,6 +1023,7 @@ class OverlayControlService : Service() {
         removePanelView()
         panelOpen = false
         reconcile()
+        updateOverlayNotification()
     }
 
     private fun removePanelView() {
@@ -1330,6 +1384,22 @@ class OverlayControlService : Service() {
 
         fun isRunning(): Boolean = runningInstance != null
 
+        /** 回放闸门引用计数：多条链并发时只有最后一条结束才恢复悬浮件触摸。 */
+        private val playbackGate = AtomicInteger(0)
+
+        fun isMacroPlaybackActive(): Boolean = playbackGate.get() > 0
+
+        fun beginMacroPlayback() {
+            if (playbackGate.incrementAndGet() == 1) {
+                runningInstance?.setOverlayTouchPassThrough(true)
+            }
+        }
+
+        fun endMacroPlayback() {
+            val remaining = playbackGate.updateAndGet { if (it > 0) it - 1 else 0 }
+            if (remaining == 0) runningInstance?.setOverlayTouchPassThrough(false)
+        }
+
         /** 宏按钮全局常驻：面板关闭后仍可点击回放（当前为固定行为，无 UI 开关） */
         const val keepButtonsWhenPanelClosed = true
 
@@ -1387,6 +1457,11 @@ class OverlayControlService : Service() {
         const val ACTION_START_SMART_RECORD = "com.aixiaohuadb.action.START_SMART_RECORD"
         const val ACTION_START_ADB_RECORD = "com.aixiaohuadb.action.START_ADB_RECORD"
         const val ACTION_REFRESH = "com.aixiaohuadb.action.REFRESH"
+        const val ACTION_OPEN_PANEL = "com.aixiaohuadb.action.OPEN_PANEL"
         const val ACTION_DISABLE = "com.aixiaohuadb.action.DISABLE_OVERLAY"
+
+        /** 通知「悬浮设置」冷启动后由 AppNavHost 消费一次，直达悬浮设置页。 */
+        const val EXTRA_START_ROUTE = "extra_start_route"
+        const val ROUTE_OVERLAY = "overlay"
     }
 }

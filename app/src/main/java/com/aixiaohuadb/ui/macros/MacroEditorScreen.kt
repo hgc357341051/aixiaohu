@@ -37,6 +37,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -62,10 +63,11 @@ import androidx.compose.ui.unit.sp
 import com.aixiaohuadb.domain.macro.MacroAdapter
 import com.aixiaohuadb.domain.macro.MacroStep
 import com.aixiaohuadb.exec.ExecStep
+import com.aixiaohuadb.exec.MacroKeyTrigger
 import com.aixiaohuadb.exec.MAX_DELAY_MS
+import com.aixiaohuadb.exec.withKeyTrigger
+import com.aixiaohuadb.service.MACRO_QUICK_DELAYS_MS
 import com.aixiaohuadb.service.MacroConfig
-import com.aixiaohuadb.service.MacroDelayMode
-import com.aixiaohuadb.service.MacroDelayProfile
 import com.aixiaohuadb.service.formatDelayInput
 import com.aixiaohuadb.service.formatDelayMs
 import com.aixiaohuadb.service.parseDelaySeconds
@@ -74,6 +76,7 @@ import com.aixiaohuadb.ui.common.ConfirmDialog
 import com.aixiaohuadb.ui.common.IconCircle
 import com.aixiaohuadb.ui.common.OpsSectionLabel
 import com.aixiaohuadb.ui.common.PrimaryButton
+import com.aixiaohuadb.ui.common.Segment
 import com.aixiaohuadb.ui.common.StatusBadge
 import com.aixiaohuadb.ui.common.Tone
 import com.aixiaohuadb.ui.theme.Brand
@@ -102,7 +105,7 @@ import kotlin.math.roundToInt
 
 /**
  * 宏工作台：坐标预览与步骤时间轴同屏。
- * 状态流与旧版一致（MacroAdapter 转入/转出），只重写视觉与交互层级。
+ * 状态流通过 MacroAdapter 在 ExecStep 与可编辑 MacroStep 之间转入/转出。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -113,10 +116,6 @@ fun MacroEditorScreen(
     onSave: (name: String, steps: List<ExecStep>) -> Unit,
     onTestStep: (MacroStep) -> Unit,
     onDelete: (Long) -> Unit,
-    delayProfile: MacroDelayProfile = MacroDelayProfile(),
-    onDelayModeChange: (MacroDelayMode) -> Unit = {},
-    onUnifiedDelayMsChange: (Long) -> Unit = {},
-    onQuickDelayMsChange: (Long) -> Unit = {},
 ) {
     if (macro == null) {
         MissingMacro(onBack = onBack)
@@ -192,24 +191,9 @@ fun MacroEditorScreen(
                     StatusBadge("约 ${formatMacroDuration(totalMs)}", Tone.NEUTRAL)
                 }
             }
-            item(key = "delay_policy") {
+            item(key = "timeline_header") {
+                OpsSectionLabel("步骤时间轴", "延迟与按键映射按每步独立保存")
                 Spacer(Modifier.height(Spacing.sm))
-                MacroDelayControls(
-                    profile = delayProfile,
-                    onModeChange = onDelayModeChange,
-                    onUnifiedMsChange = onUnifiedDelayMsChange,
-                    onQuickMsChange = onQuickDelayMsChange,
-                )
-                if (delayProfile.mode != MacroDelayMode.KEEP) {
-                    Text(
-                        "当前为「${formatDelayMs(delayProfile.effectiveDelayMs(0L))}」全局覆盖，下面各步骤的「执行前等待」在回放时会被统一替换；切回「保留录制」即恢复逐步数值。",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Muted,
-                        modifier = Modifier.padding(top = Spacing.xs),
-                    )
-                }
-                Spacer(Modifier.height(Spacing.sm))
-                OpsSectionLabel("步骤时间轴", "${steps.size}")
             }
             if (steps.isEmpty()) {
                 item(key = "empty") {
@@ -423,8 +407,39 @@ private fun StepEditorRow(
                     // 延迟改为直接输入秒数（支持小数），录制只能给出估算，游戏加载/动画由用户自己调。
                     DelaySecondsField(
                         valueMs = step.delayBeforeMs,
-                        label = "执行前等待",
+                        label = "本步延迟",
                         onValueChange = { onUpdate(step.withDelayBefore(it)) },
+                    )
+                    Text("快捷延迟", style = MaterialTheme.typography.labelSmall, color = Muted)
+                    Spacer(Modifier.height(Spacing.xs))
+                    Row(modifier = Modifier.fillMaxWidth()) {
+                        MACRO_QUICK_DELAYS_MS.forEachIndexed { index, ms ->
+                            TextButton(
+                                onClick = { onUpdate(step.withDelayBefore(ms)) },
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text(
+                                    formatDelayMs(ms).replace(" 秒", "s"),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (step.delayBeforeMs == ms) Brand else Muted,
+                                )
+                            }
+                            if (index != MACRO_QUICK_DELAYS_MS.lastIndex) Spacer(Modifier.width(2.dp))
+                        }
+                    }
+                    Spacer(Modifier.height(Spacing.sm))
+                    Text("按键映射", style = MaterialTheme.typography.labelSmall, color = Muted)
+                    Spacer(Modifier.height(Spacing.xs))
+                    Segment(
+                        options = MacroKeyTrigger.entries.map { it.label },
+                        selectedIndex = MacroKeyTrigger.entries.indexOf(step.keyTrigger),
+                        onSelect = { onUpdate(step.withKeyTrigger(MacroKeyTrigger.entries[it])) },
+                    )
+                    Text(
+                        "音量加/减触发时拦截系统音量；单击/双击使用耳机/媒体键，需重新开启无障碍服务生效。",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Muted,
+                        modifier = Modifier.padding(top = Spacing.xs),
                     )
                     Spacer(Modifier.height(Spacing.sm))
                     Button(
@@ -598,11 +613,16 @@ private fun stepVisual(step: MacroStep): StepVisual = when (step) {
     is MacroStep.Wait -> StepVisual("等待", Icons.Filled.Schedule, Surface2, Muted)
 }
 
-private fun stepSubtitle(step: MacroStep): String = when (step) {
-    is MacroStep.Tap -> percentPoint(step.x, step.y)
-    is MacroStep.Swipe -> "${step.points.size} 个轨迹点"
-    is MacroStep.LongPress -> percentPoint(step.x, step.y)
-    is MacroStep.Wait -> "${step.waitMs} 毫秒"
+private fun stepSubtitle(step: MacroStep): String {
+    val base = when (step) {
+        is MacroStep.Tap -> percentPoint(step.x, step.y)
+        is MacroStep.Swipe -> "${step.points.size} 个轨迹点"
+        is MacroStep.LongPress -> percentPoint(step.x, step.y)
+        is MacroStep.Wait -> "${step.waitMs} 毫秒"
+    }
+    val trigger = if (step.keyTrigger == MacroKeyTrigger.NONE) "" else " · ${step.keyTrigger.label}"
+    val delay = if (step.delayBeforeMs == 0L) "" else " · ${formatDelayMs(step.delayBeforeMs)}"
+    return base + trigger + delay
 }
 
 private fun percentPoint(x: Float, y: Float): String =

@@ -43,7 +43,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.aixiaohuadb.service.ControlMode
-import com.aixiaohuadb.service.MacroDelayMode
 import com.aixiaohuadb.service.OverlayWidget
 import com.aixiaohuadb.service.OverlayWidget.Companion.MAX_ALPHA
 import com.aixiaohuadb.service.OverlayWidget.Companion.MAX_SIZE_DP
@@ -60,7 +59,6 @@ import com.aixiaohuadb.ui.common.SectionCard
 import com.aixiaohuadb.ui.common.Segment
 import com.aixiaohuadb.ui.common.ToggleRow
 import com.aixiaohuadb.ui.common.WarningCard
-import com.aixiaohuadb.ui.macros.MacroDelayControls
 import com.aixiaohuadb.ui.theme.Brand
 import com.aixiaohuadb.util.PermissionState
 import com.aixiaohuadb.ui.theme.Danger
@@ -95,7 +93,6 @@ fun OverlayControlScreen(
     val macros by vm.macros.collectAsState()
     val pendingMacro by vm.pendingMacro.collectAsState()
     val controlMode by vm.controlMode.collectAsState()
-    val delayProfile by vm.delayProfile.collectAsState()
     val granted = PermissionState.overlayGranted(context)
     val trackingReady = PermissionState.accessibilityEnabled(context) || PermissionState.usageAccessGranted(context)
 
@@ -198,12 +195,11 @@ fun OverlayControlScreen(
             )
         }
 
-        OpsSectionLabel("MACRO DELAY", "全局统一 · 即时生效")
-        MacroDelayControls(
-            profile = delayProfile,
-            onModeChange = vm::setDelayMode,
-            onUnifiedMsChange = vm::setUnifiedDelayMs,
-            onQuickMsChange = vm::setQuickDelayMs,
+        OpsSectionLabel("KEY MAPPING", "每条指令独立配置")
+        Text(
+            "进入宏工作台展开任意步骤，可单独设置延迟秒数与声音加/声音减/单击/双击映射；触发会拦截系统原按键。单击/双击使用耳机/媒体键，改完需重新开启无障碍服务。",
+            style = MaterialTheme.typography.labelSmall,
+            color = Muted,
         )
 
         OpsSectionLabel("INPUT MODE", "仅影响手动面板")
@@ -534,7 +530,7 @@ private fun WidgetRow(
                 Text(widget.label, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
                 Text(
                     buildString {
-                        append(if (widget.kind == com.aixiaohuadb.service.WidgetKind.MACRO) "宏" else "指令")
+                        append("宏")
                         append(" · ${widget.sizeDp}dp · ${widget.alphaPercent}%")
                         if (widget.locked) append(" · 已锁定")
                     },

@@ -30,23 +30,12 @@ class MacroCodecTest {
 
         val restored = MacroCodec.decode(MacroCodec.encode(original))
 
-        assertEquals(original.name, restored.name)
-        assertEquals(original.screen, restored.screen)
-        assertEquals(original.steps.size, restored.steps.size)
-        val tap = restored.steps[0] as MacroStep.Tap
-        assertEquals(0.25f, tap.x, 0.0001f)
-        assertEquals(0.75f, tap.y, 0.0001f)
-        assertEquals(120L, tap.delayBeforeMs)
-        val swipe = restored.steps[1] as MacroStep.Swipe
-        assertEquals(2, swipe.points.size)
-        assertEquals(0.6f, swipe.end.x, 0.0001f)
-        assertEquals(400, swipe.durationMs)
-        assertEquals(1500L, (restored.steps[3] as MacroStep.Wait).waitMs)
+        assertEquals(original, restored)
     }
 
     @Test
-    fun `版本高于当前支持时拒绝解析`() {
-        val text = """{"schemaVersion":99,"id":"a","name":"x","createdAt":0,"updatedAt":0,
+    fun `非当前版本拒绝解析`() {
+        val text = """{"schemaVersion":1,"id":"a","name":"x","createdAt":0,"updatedAt":0,
             |"screen":{"w":1080,"h":2340,"r":0},"steps":[]}""".trimMargin()
         val error = runCatching { MacroCodec.decode(text) }.exceptionOrNull()
         assertTrue(error is MacroCodecException)
@@ -54,13 +43,31 @@ class MacroCodecTest {
     }
 
     @Test
+    fun `缺少必填字段时拒绝解析`() {
+        val text = """{"schemaVersion":2,"id":"a","name":"x","createdAt":0,
+            |"screen":{"w":1080,"h":2340,"r":0},"steps":[]}""".trimMargin()
+        val error = runCatching { MacroCodec.decode(text) }.exceptionOrNull()
+        assertTrue(error is MacroCodecException)
+        assertTrue(error!!.message!!.contains("updatedAt"))
+    }
+
+    @Test
     fun `未知步骤类型抛出而不是跳过`() {
-        val text = """{"schemaVersion":1,"id":"a","name":"x","createdAt":0,"updatedAt":0,
+        val text = """{"schemaVersion":2,"id":"a","name":"x","createdAt":0,"updatedAt":0,
             |"screen":{"w":1080,"h":2340,"r":0},
-            |"steps":[{"t":"teleport","id":"s1","delay":0}]}""".trimMargin()
+            |"steps":[{"t":"teleport","id":"s1","delay":0,"key":"none"}]}""".trimMargin()
         val error = runCatching { MacroCodec.decode(text) }.exceptionOrNull()
         assertTrue(error is MacroCodecException)
         assertTrue(error!!.message!!.contains("未知"))
+    }
+
+    @Test
+    fun `非法按键映射拒绝解析`() {
+        val text = """{"schemaVersion":2,"id":"a","name":"x","createdAt":0,"updatedAt":0,
+            |"screen":{"w":1080,"h":2340,"r":0},
+            |"steps":[{"t":"tap","id":"s1","delay":0,"key":"bad","x":0.5,"y":0.5,"dur":60}]}""".trimMargin()
+        val error = runCatching { MacroCodec.decode(text) }.exceptionOrNull()
+        assertTrue(error is MacroCodecException)
     }
 
     @Test
@@ -71,9 +78,9 @@ class MacroCodecTest {
 
     @Test
     fun `坐标越界会被夹到 0 到 1`() {
-        val text = """{"schemaVersion":1,"id":"a","name":"x","createdAt":0,"updatedAt":0,
+        val text = """{"schemaVersion":2,"id":"a","name":"x","createdAt":0,"updatedAt":0,
             |"screen":{"w":1080,"h":2340,"r":0},
-            |"steps":[{"t":"tap","id":"s1","delay":0,"x":3.5,"y":-2,"dur":60}]}""".trimMargin()
+            |"steps":[{"t":"tap","id":"s1","delay":0,"key":"none","x":3.5,"y":-2,"dur":60}]}""".trimMargin()
         val step = MacroCodec.decode(text).steps.single() as MacroStep.Tap
         assertEquals(1f, step.x, 0.0001f)
         assertEquals(0f, step.y, 0.0001f)
@@ -108,7 +115,7 @@ class MacroCodecTest {
     }
 
     @Test
-    fun `旧 ExecStep 能转入新文档`() {
+    fun `执行步骤可转入编辑器`() {
         val steps = listOf(
             ExecStep.Tap(540, 1170, delayAfterMs = 100L),
             ExecStep.Swipe(0, 0, 1080, 2340, durationMs = 300),
@@ -123,7 +130,6 @@ class MacroCodecTest {
 
     @Test
     fun `一次点击只产生一步且首步准备延迟被丢弃`() {
-        // 回归：曾把首步 delayBeforeMs 前置成独立 Wait，导致"点一次记录两步"。
         val steps = MacroAdapter.toExecSteps(
             listOf(
                 MacroStep.Tap(x = 0.1f, y = 0.1f, delayBeforeMs = 500L),

@@ -35,6 +35,12 @@ fun MappingScreen(vm: MappingViewModel, overlayVm: OverlayControlViewModel, onBa
                 style = MaterialTheme.typography.labelSmall,
                 color = Muted,
             )
+            Text(
+                "按键映射与延迟都在宏工作台的每条步骤内单独保存：声音加/减、耳机键单击/双击会拦截系统原按键行为。",
+                style = MaterialTheme.typography.labelSmall,
+                color = Muted,
+                modifier = Modifier.padding(top = 6.dp),
+            )
         }
         Segment(
             options = listOf("宏列表", "执行预览"),
@@ -47,7 +53,6 @@ fun MappingScreen(vm: MappingViewModel, overlayVm: OverlayControlViewModel, onBa
             macros.forEach { macro ->
                 SectionCard(title = macro.name) {
                     macro.steps.forEachIndexed { index, step ->
-                        @Suppress("DEPRECATION")
                         val text = when (step) {
                             is com.aixiaohuadb.exec.ExecStep.Tap ->
                                 "Tap (${step.x},${step.y}) 间隔 ${step.delayAfterMs}ms"
@@ -55,7 +60,7 @@ fun MappingScreen(vm: MappingViewModel, overlayVm: OverlayControlViewModel, onBa
                                 "Swipe (${step.fromX},${step.fromY})→(${step.toX},${step.toY}) ${step.durationMs}ms 间隔 ${step.delayAfterMs}ms"
                             is com.aixiaohuadb.exec.ExecStep.MultiGesture ->
                                 "MultiGesture ${step.pointers.size}指 ${step.durationMs}ms 间隔 ${step.delayAfterMs}ms"
-                            is com.aixiaohuadb.exec.ExecStep.Wait -> "Wait ${step.ms}ms（旧数据）"
+                            is com.aixiaohuadb.exec.ExecStep.Wait -> "Wait ${step.ms}ms（显式等待）"
                             is com.aixiaohuadb.exec.ExecStep.Verify -> "Verify ${step.key}"
                         }
                         Row(modifier = Modifier.padding(vertical = 2.dp)) {

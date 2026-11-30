@@ -34,6 +34,7 @@ sealed class ExecStep {
         val y: Int,
         val key: String = "",
         val delayAfterMs: Long = 0L,
+        val keyTrigger: MacroKeyTrigger = MacroKeyTrigger.NONE,
     ) : ExecStep()
 
     data class Swipe(
@@ -43,6 +44,7 @@ sealed class ExecStep {
         val toY: Int,
         val durationMs: Int = 300,
         val delayAfterMs: Long = 0L,
+        val keyTrigger: MacroKeyTrigger = MacroKeyTrigger.NONE,
     ) : ExecStep()
 
     /**
@@ -58,17 +60,26 @@ sealed class ExecStep {
         val panelMaxX: Int = 0,
         val panelMaxY: Int = 0,
         val rotation: Int = 0,
+        val keyTrigger: MacroKeyTrigger = MacroKeyTrigger.NONE,
     ) : ExecStep()
 
-    /** 仅兼容旧宏数据；新录制一律使用步上 delayAfterMs */
-    @Deprecated("使用步上 delayAfterMs 表达间隔", ReplaceWith("ExecStep.Tap(0, 0, delayAfterMs = ms)"))
-    data class Wait(val ms: Long) : ExecStep()
+    /** 编辑器显式插入的等待步骤；由 MacroStep.Wait 映射，步间延迟仍用 delayAfterMs 表达。 */
+    data class Wait(val ms: Long, val keyTrigger: MacroKeyTrigger = MacroKeyTrigger.NONE) : ExecStep()
 
-    data class Verify(val key: String) : ExecStep()
+    data class Verify(val key: String, val keyTrigger: MacroKeyTrigger = MacroKeyTrigger.NONE) : ExecStep()
 }
 
 /** 步骤自身声明的最大耗时，供执行超时上限计算；逐项夹到 0..60_000 防止溢出 */
-/** 一条步骤自身声明的延迟；手势时长不计入此项，避免改变旧宏的预算语义。 */
+val ExecStep.stepKeyTrigger: MacroKeyTrigger
+    get() = when (this) {
+        is ExecStep.Tap -> keyTrigger
+        is ExecStep.Swipe -> keyTrigger
+        is ExecStep.MultiGesture -> keyTrigger
+        is ExecStep.Wait -> keyTrigger
+        is ExecStep.Verify -> keyTrigger
+    }
+
+/** 一条步骤自身声明的延迟；手势时长不计入此项，预算语义保持稳定。 */
 val ExecStep.maxDelayMs: Long
     get() = when (this) {
         is ExecStep.Tap -> delayAfterMs

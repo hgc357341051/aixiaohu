@@ -31,7 +31,6 @@ class ExecStepDelayTest {
     fun `maxDelayMs 汇总步上延迟`() {
         assertEquals(120L, ExecStep.Tap(1, 2, delayAfterMs = 120L).maxDelayMs)
         assertEquals(80L, ExecStep.Swipe(1, 2, 3, 4, delayAfterMs = 80L).maxDelayMs)
-        @Suppress("DEPRECATION")
         assertEquals(300L, ExecStep.Wait(300L).maxDelayMs)
         assertEquals(0L, ExecStep.Verify("k").maxDelayMs)
     }

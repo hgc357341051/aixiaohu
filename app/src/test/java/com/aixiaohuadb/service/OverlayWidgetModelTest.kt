@@ -21,19 +21,10 @@ class OverlayWidgetModelTest {
     }
 
     @Test
-    fun `macro id space never collides with preset commands`() {
-        val next = nextMacroId(emptyList())
-        assertTrue(next >= MacroConfig.MACRO_ID_BASE)
-        assertTrue(next !in 0..14)
-    }
-
-    @Test
-    fun `widget id helpers parse correctly`() {
-        assertEquals(13, OverlayWidget.commandIdOf("cmd:13"))
+    fun `widget id helper parses macro ids`() {
         assertEquals(1001L, OverlayWidget.macroIdOf("macro:1001"))
-        assertEquals(null, OverlayWidget.commandIdOf("macro:1001"))
         assertEquals(null, OverlayWidget.macroIdOf("cmd:0"))
-        assertEquals(null, OverlayWidget.commandIdOf("bad"))
+        assertEquals(null, OverlayWidget.macroIdOf("bad"))
     }
 
     @Test

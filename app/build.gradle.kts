@@ -90,6 +90,8 @@ dependencies {
     implementation(libs.tensorflow.lite)
     implementation(libs.tensorflow.lite.gpu)
     implementation(libs.kadb)
+    // GitHub: https://github.com/XayahSuSuSu/sardine-next（sardine-android 的维护分支，OkHttp WebDAV 客户端）
+    implementation("com.github.xayahsususu:sardine-next:1.0.2")
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)

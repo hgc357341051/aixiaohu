@@ -1,20 +1,32 @@
 package com.aixiaohuadb.service
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.accessibilityservice.GestureDescription
 import android.graphics.Path
+import android.os.SystemClock
+import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
+import com.aixiaohuadb.App
+import com.aixiaohuadb.exec.CommandAction
 import com.aixiaohuadb.exec.GesturePlanner
 import com.aixiaohuadb.exec.GesturePoint
 import com.aixiaohuadb.exec.GesturePointer
 import com.aixiaohuadb.exec.GestureSink
 import com.aixiaohuadb.exec.DisplaySize
+import com.aixiaohuadb.exec.MacroKeyTrigger
 import com.aixiaohuadb.exec.clampSwipeDurationMs
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.resume
 
 /**
@@ -26,10 +38,18 @@ import kotlin.coroutines.resume
 class VoiceAccessibilityService : AccessibilityService(), GestureSink {
     /** 语音链与手动链可能同时派发，串行化后第二个手势才不会拿到 "gesture in progress"。 */
     private val dispatchMutex = Mutex()
+    private val keyScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val keyExecuting = AtomicBoolean(false)
+    private val lastMediaDownMs = AtomicLong(0L)
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
+        // XML 已声明 flagRequestFilterKeyEvents；这里兜底确保运行时 flag 与声明一致。
+        serviceInfo?.let { info ->
+            info.flags = info.flags or AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS
+            serviceInfo = info
+        }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
@@ -38,8 +58,79 @@ class VoiceAccessibilityService : AccessibilityService(), GestureSink {
 
     override fun onDestroy() {
         if (instance === this) instance = null
+        keyScope.cancel()
         super.onDestroy()
     }
+
+    /**
+     * 按键映射入口：只有配置了映射的按键才返回 true 拦下系统原行为。
+     * 音量加/减不再调节系统音量；媒体键单击/双击也不再触发播放器默认动作。
+     */
+    override fun onKeyEvent(event: KeyEvent): Boolean {
+        val code = event.keyCode
+        if (event.action != KeyEvent.ACTION_DOWN) {
+            // DOWN 已消费时 UP 也必须吞掉，部分 ROM 会在 UP 上才处理音量/媒体键。
+            return hasTriggerForCode(code)
+        }
+        if (event.repeatCount > 0) return hasTriggerForCode(code)
+        val trigger = when (code) {
+            KeyEvent.KEYCODE_VOLUME_UP -> MacroKeyTrigger.VOLUME_UP
+            KeyEvent.KEYCODE_VOLUME_DOWN -> MacroKeyTrigger.VOLUME_DOWN
+            KeyEvent.KEYCODE_HEADSETHOOK -> mediaClickTrigger()
+            else -> null
+        } ?: return false
+        if (!OverlayStore.hasKeyTrigger(trigger)) return false
+        fireKeyTrigger(trigger)
+        return true
+    }
+
+    /** 仅消费用户显式配置过的按键；未映射按键继续交给系统处理。 */
+    private fun hasTriggerForCode(code: Int): Boolean = when (code) {
+        KeyEvent.KEYCODE_VOLUME_UP -> OverlayStore.hasKeyTrigger(MacroKeyTrigger.VOLUME_UP)
+        KeyEvent.KEYCODE_VOLUME_DOWN -> OverlayStore.hasKeyTrigger(MacroKeyTrigger.VOLUME_DOWN)
+        KeyEvent.KEYCODE_HEADSETHOOK ->
+            OverlayStore.hasKeyTrigger(MacroKeyTrigger.SINGLE_CLICK) ||
+                OverlayStore.hasKeyTrigger(MacroKeyTrigger.DOUBLE_CLICK)
+        else -> false
+    }
+
+    /**
+     * 媒体键单击/双击：双击优先，350ms 内第二次按下才触发双击；
+     * 只配置了单击时每次按下都触发单击，避免给单击引入等待延迟。
+     */
+    private fun mediaClickTrigger(): MacroKeyTrigger? {
+        val hasDouble = OverlayStore.hasKeyTrigger(MacroKeyTrigger.DOUBLE_CLICK)
+        if (!hasDouble) {
+            return MacroKeyTrigger.SINGLE_CLICK.takeIf { OverlayStore.hasKeyTrigger(it) }
+        }
+        val now = SystemClock.uptimeMillis()
+        val isDouble = now - lastMediaDownMs.getAndSet(now) <= DOUBLE_CLICK_WINDOW_MS
+        if (isDouble) {
+            lastMediaDownMs.set(0L)
+            return MacroKeyTrigger.DOUBLE_CLICK
+        }
+        return null
+    }
+
+    /** 同一触发器只执行第一条匹配指令；重复按下期间拒绝重入，避免连点打乱连招。 */
+    private fun fireKeyTrigger(trigger: MacroKeyTrigger) {
+        if (!keyExecuting.compareAndSet(false, true)) return
+        keyScope.launch {
+            try {
+                val (macro, step) = OverlayStore.findKeyTriggerStep(trigger) ?: return@launch
+                val action = CommandAction(
+                    commandId = 2000 + macro.macroId.toInt() + trigger.ordinal,
+                    name = "${macro.name} · ${trigger.label}",
+                    steps = listOf(step),
+                )
+                (application as App).container.executeManual(action)
+            } finally {
+                keyExecuting.set(false)
+            }
+        }
+    }
+
+
 
     /**
      * 派发一次点击；坐标为屏幕物理像素，由 CoordinateMapper 换算后传入。
@@ -155,6 +246,8 @@ class VoiceAccessibilityService : AccessibilityService(), GestureSink {
         }
 
     companion object {
+        private const val DOUBLE_CLICK_WINDOW_MS = 350L
+
         @Volatile
         var instance: VoiceAccessibilityService? = null
             private set

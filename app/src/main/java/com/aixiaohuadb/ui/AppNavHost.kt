@@ -34,6 +34,8 @@ import com.aixiaohuadb.machine.VoiceState
 import com.aixiaohuadb.machine.ui
 import com.aixiaohuadb.ui.adb.AdbScreen
 import com.aixiaohuadb.ui.adb.AdbViewModel
+import com.aixiaohuadb.ui.backup.BackupScreen
+import com.aixiaohuadb.ui.backup.BackupViewModel
 import com.aixiaohuadb.ui.debug.DebugScreen
 import com.aixiaohuadb.ui.debug.DebugViewModel
 import com.aixiaohuadb.ui.diagnostics.DiagnosticsScreen
@@ -41,6 +43,7 @@ import com.aixiaohuadb.ui.diagnostics.DiagnosticsViewModel
 import com.aixiaohuadb.ui.home.HomeScreen
 import com.aixiaohuadb.domain.macro.MacroAdapter
 import com.aixiaohuadb.exec.CommandAction
+import com.aixiaohuadb.service.OverlayControlService
 import com.aixiaohuadb.service.OverlayStore
 import com.aixiaohuadb.ui.macros.MacroEditorScreen
 import com.aixiaohuadb.ui.macros.MacrosScreen
@@ -99,6 +102,16 @@ fun AppNavHost(
     // 旧日志里 nav.navigate("home") 曾直接抛 IllegalArgumentException 导致 FATAL。
     val navigateSafe: (String, NavOptionsBuilder.() -> Unit) -> Unit = { route, options ->
         runCatching { nav.navigate(route, options) }
+    }
+
+    // 通知栏「悬浮设置」冷启动/回前台后直达设置页；extra 消费一次，避免旋转后重复跳转。
+    LaunchedEffect(Unit) {
+        val activity = context as? android.app.Activity ?: return@LaunchedEffect
+        val route = activity.intent?.getStringExtra(OverlayControlService.EXTRA_START_ROUTE)
+        if (route == OverlayControlService.ROUTE_OVERLAY) {
+            navigateSafe(route) { launchSingleTop = true }
+        }
+        activity.intent?.removeExtra(OverlayControlService.EXTRA_START_ROUTE)
     }
 
     val startRecordingAndBackground: () -> Unit = {
@@ -220,7 +233,6 @@ fun AppNavHost(
             }
             composable("macro_editor/{macroId}") { entry ->
                 val macros by overlayVm.macros.collectAsState()
-                val delayProfile by overlayVm.delayProfile.collectAsState()
                 val macroId = entry.arguments?.getString("macroId")?.toLongOrNull()
                 val target = macros.firstOrNull { it.macroId == macroId }
                 val testScope = rememberCoroutineScope()
@@ -228,10 +240,6 @@ fun AppNavHost(
                     macro = target,
                     onBack = { nav.popBackStack() },
                     onTab = navigateTab,
-                    delayProfile = delayProfile,
-                    onDelayModeChange = overlayVm::setDelayMode,
-                    onUnifiedDelayMsChange = overlayVm::setUnifiedDelayMs,
-                    onQuickDelayMsChange = overlayVm::setQuickDelayMs,
                     onSave = { name, steps ->
                         if (macroId != null) {
                             OverlayStore.updateMacro(macroId, name, steps)
@@ -261,6 +269,7 @@ fun AppNavHost(
                     onOverlay = { nav.navigate("overlay") },
                     onPermissions = { nav.navigate("permissions/settings") },
                     onDiagnostics = { nav.navigate("diagnostics") },
+                    onBackup = { nav.navigate("backup") },
                     onDebug = { if (BuildConfig.DEBUG_PAGE_VISIBLE) nav.navigate("debug") },
                 )
             }
@@ -272,6 +281,14 @@ fun AppNavHost(
                     onTab = navigateTab,
                     onOpenAdb = { nav.navigate("adb") },
                     onOpenVoice = { nav.navigate("settings") },
+                )
+            }
+
+            composable("backup") {
+                BackupScreen(
+                    vm = viewModel(factory = SimpleVmFactory { BackupViewModel(context.applicationContext) }),
+                    onBack = { nav.popBackStack() },
+                    onTab = navigateTab,
                 )
             }
 

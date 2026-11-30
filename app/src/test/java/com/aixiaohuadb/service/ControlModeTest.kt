@@ -1,6 +1,7 @@
 package com.aixiaohuadb.service
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ControlModeTest {
@@ -12,12 +13,12 @@ class ControlModeTest {
     }
 
     @Test
-    fun `旧 MANUAL 与非法值迁移到无障碍模式`() {
-        assertEquals(ControlMode.ACCESSIBILITY, ControlMode.fromKey("MANUAL"))
-        assertEquals(ControlMode.ACCESSIBILITY, ControlMode.fromKey("manual"))
+    fun `旧 MANUAL 与非法值被拒绝`() {
         assertEquals(ControlMode.ACCESSIBILITY, ControlMode.fromKey(null))
-        assertEquals(ControlMode.ACCESSIBILITY, ControlMode.fromKey(""))
-        assertEquals(ControlMode.ACCESSIBILITY, ControlMode.fromKey("UNKNOWN"))
+        assertTrue(runCatching { ControlMode.fromKey("MANUAL") }.exceptionOrNull() != null)
+        assertTrue(runCatching { ControlMode.fromKey("manual") }.exceptionOrNull() != null)
+        assertTrue(runCatching { ControlMode.fromKey("") }.exceptionOrNull() != null)
+        assertTrue(runCatching { ControlMode.fromKey("UNKNOWN") }.exceptionOrNull() != null)
         assertEquals(ControlMode.ACCESSIBILITY, ControlMode.DEFAULT)
     }
 

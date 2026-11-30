@@ -203,7 +203,7 @@ internal fun mapDisplayToPanel(
 
 /**
  * 把一次完整手势内的所有触点按时间轴累积：
- *  - 单指仍生成 Tap/Swipe，保持旧宏可读、可编辑；
+ *  - 单指仍生成 Tap/Swipe，保持宏结构可编辑；
  *  - 两指及以上重叠时生成一个 [ExecStep.MultiGesture]，每根手指独立保留轨迹。
  * Type B（[protocol] == [TouchProtocol.B]）按 slot 跟踪手指，X/Y 可先于 TRACKING_ID 到达，先缓存再在 SYN 帧提交；
  * Type A（[protocol] == [TouchProtocol.A]）没有 slot/tracking id，改按 SYN 帧内的坐标出现顺序配对。

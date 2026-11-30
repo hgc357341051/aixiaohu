@@ -7,8 +7,10 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
-import com.aixiaohuadb.exec.MAX_DELAY_MS
 import com.aixiaohuadb.exec.ExecStep
+import com.aixiaohuadb.exec.MacroKeyTrigger
+import com.aixiaohuadb.exec.stepKeyTrigger
+import com.aixiaohuadb.monitor.Diagnostics
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -22,23 +24,19 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-private val Context.overlayStoreDataStore: DataStore<Preferences> by preferencesDataStore(name = "quick_buttons")
+private val Context.overlayStoreDataStore: DataStore<Preferences> by preferencesDataStore(name = "overlay_store")
 
 /**
  * 悬浮控制中心唯一数据源：widgets（球外全部按钮）+ ball + macros。
  * 内存 StateFlow 即时生效，落盘异步 + 防抖；Service 与设置页共享同一实例。
- * 兼容迁移：旧 QuickButtonStore 的 buttons_json 读入后转 v2 key，旧 key 保留作回滚。
+ * 项目未发布，只读取当前格式 key；不存在旧格式迁移或回滚回写。
  */
 object OverlayStore {
-    private val KEY_WIDGETS = stringPreferencesKey("widgets_v2")
-    private val KEY_BALL = stringPreferencesKey("ball_v1")
-    private val KEY_MACROS = stringPreferencesKey("macros_v1")
-    private val KEY_MACROS_V2 = stringPreferencesKey("macros_v2")
-    private val KEY_LEGACY = stringPreferencesKey("buttons_json")
-    private val KEY_MODE_V1 = stringPreferencesKey("control_mode_v1")
-    private val KEY_MODE_V2 = stringPreferencesKey("control_mode_v2")
-    private val KEY_OVERLAY_ENABLED = booleanPreferencesKey("overlay_enabled_v1")
-    private val KEY_DELAY_PROFILE = stringPreferencesKey("delay_profile_v1")
+    private val KEY_WIDGETS = stringPreferencesKey("widgets_v3")
+    private val KEY_BALL = stringPreferencesKey("ball_v2")
+    private val KEY_MACROS = stringPreferencesKey("macros_v3")
+    private val KEY_MODE = stringPreferencesKey("control_mode_v3")
+    private val KEY_OVERLAY_ENABLED = booleanPreferencesKey("overlay_enabled_v2")
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val writeMutex = Mutex()
@@ -57,7 +55,7 @@ object OverlayStore {
     private val _pendingMacro = MutableStateFlow<MacroConfig?>(null)
     val pendingMacro: StateFlow<MacroConfig?> = _pendingMacro.asStateFlow()
 
-    /** 控制模式：默认 ACCESSIBILITY（手动、非语音）；旧 MANUAL 数据由 fromKey 迁移 */
+    /** 控制模式：默认 ACCESSIBILITY（手动、非语音）。 */
     private val _controlMode = MutableStateFlow(ControlMode.DEFAULT)
     val controlMode: StateFlow<ControlMode> = _controlMode.asStateFlow()
 
@@ -67,13 +65,6 @@ object OverlayStore {
      */
     private val _overlayEnabled = MutableStateFlow(true)
     val overlayEnabled: StateFlow<Boolean> = _overlayEnabled.asStateFlow()
-
-    /**
-     * 宏延迟策略：宏工作台、宏面板、游戏内悬浮面板共用同一真源。
-     * 内存即时生效，落盘随其它悬浮配置一起防抖写入。
-     */
-    private val _delayProfile = MutableStateFlow(MacroDelayProfile())
-    val delayProfile: StateFlow<MacroDelayProfile> = _delayProfile.asStateFlow()
 
     /** 异步读取是否完成（成功或失败都置 true）；保活管理器据此避免与冷启动恢复竞争 */
     private val _initialized = MutableStateFlow(false)
@@ -94,7 +85,7 @@ object OverlayStore {
     @Volatile
     private var appContext: Context? = null
 
-    /** 幂等初始化 + 旧数据迁移，App.onCreate 调用 */
+    /** 幂等初始化；只读取当前格式，解析失败保持默认值并写入诊断日志 */
     fun init(context: Context) {
         if (appContext != null) return
         appContext = context.applicationContext
@@ -102,36 +93,20 @@ object OverlayStore {
             try {
                 val prefs = runCatching { appContext!!.overlayStoreDataStore.data.first() }.getOrNull()
                     ?: return@launch
-                // 预置固定指令按钮只做反序列化兼容：旧数据读出后立即过滤，不再显示。
-                val decodedWidgets = prefs[KEY_WIDGETS]?.let { OverlayCodec.decodeWidgets(it) }.orEmpty()
-                val v2 = decodedWidgets.filterNot { it.kind == WidgetKind.COMMAND }
-                // 过滤后必须写回：否则下一次冷启动仍会读到旧的固定指令按钮
-                if (decodedWidgets.size != v2.size) persistWidgetsNow(v2)
-                if (v2.isNotEmpty()) {
-                    _widgets.value = v2
-                } else {
-                    val legacy = prefs[KEY_LEGACY]?.let { OverlayCodec.migrateLegacy(it) }.orEmpty()
-                        .filterNot { it.kind == WidgetKind.COMMAND }
-                    if (legacy.isNotEmpty()) {
-                        _widgets.value = legacy
-                        persistWidgetsNow(legacy)
-                    }
+                runCatching {
+                    prefs[KEY_WIDGETS]?.let { OverlayCodec.decodeWidgets(it) }?.let { _widgets.value = it }
+                    prefs[KEY_BALL]?.let { OverlayCodec.decodeBall(it) }?.let { _ball.value = it }
+                    prefs[KEY_MACROS]?.let { OverlayCodec.decodeMacros(it) }?.let { _macros.value = it }
+                    val restored = ControlMode.fromKey(prefs[KEY_MODE])
+                    _controlMode.value = restored
+                    _overlayEnabled.value = prefs[KEY_OVERLAY_ENABLED] ?: true
+                    // 任意模式恢复只收敛内存状态；fromRestore=true 保证冷启动不启动服务/语音
+                    notifyModeApplied(restored, true)
+                }.onFailure {
+                    Diagnostics.record("overlay", "restore_failed", it.message?.take(80).orEmpty())
                 }
-                prefs[KEY_BALL]?.let { OverlayCodec.decodeBall(it) }?.let { _ball.value = it }
-                val macrosV2 = prefs[KEY_MACROS_V2]?.let { OverlayCodec.decodeMacros(it) }.orEmpty()
-                val restoredMacros = macrosV2.ifEmpty {
-                    prefs[KEY_MACROS]?.let { OverlayCodec.decodeMacros(it) }.orEmpty()
-                }
-                restoredMacros.takeIf { it.isNotEmpty() }?.let { _macros.value = it }
-                // control_mode_v2 优先；旧 control_mode_v1 经 fromKey 迁移（MANUAL → ACCESSIBILITY）。
-                val restored = ControlMode.fromKey(prefs[KEY_MODE_V2] ?: prefs[KEY_MODE_V1])
-                _controlMode.value = restored
-                _overlayEnabled.value = prefs[KEY_OVERLAY_ENABLED] ?: true
-                _delayProfile.value = MacroDelayProfileCodec.decode(prefs[KEY_DELAY_PROFILE])
-                // 任意模式恢复只收敛内存状态；fromRestore=true 保证冷启动不启动服务/语音
-                notifyModeApplied(restored, true)
             } finally {
-                // 读取成功、DataStore 异常或数据为空都算初始化结束，保活同步不得永久等待
+                // DataStore 异常或数据为空都算初始化结束，保活同步不得永久等待
                 _initialized.value = true
             }
         }
@@ -139,10 +114,23 @@ object OverlayStore {
 
     // ---------------- 查询 ----------------
 
-    fun isAdded(commandId: Int): Boolean = _widgets.value.any { it.kind == WidgetKind.COMMAND && it.commandId == commandId }
-
     fun macroByWidgetId(id: String): MacroConfig? =
         OverlayWidget.macroIdOf(id)?.let { macroId -> _macros.value.firstOrNull { it.macroId == macroId } }
+
+    /**
+     * 按键映射查询：只扫描用户显式配置的步骤，不设全局真源。
+     * 同一触发器被多条指令占用时按宏列表顺序取第一条，避免音量键一次触发多条宏。
+     */
+    fun hasAnyKeyTrigger(): Boolean =
+        MacroKeyTrigger.entries.any { trigger -> hasKeyTrigger(trigger) }
+
+    fun hasKeyTrigger(trigger: MacroKeyTrigger): Boolean =
+        _macros.value.any { macro -> macro.steps.any { it.stepKeyTrigger == trigger } }
+
+    fun findKeyTriggerStep(trigger: MacroKeyTrigger): Pair<MacroConfig, ExecStep>? =
+        _macros.value.firstNotNullOfOrNull { macro ->
+            macro.steps.firstOrNull { it.stepKeyTrigger == trigger }?.let { macro to it }
+        }
 
     fun nextMacroId(): Long = nextMacroId(_macros.value)
 
@@ -175,29 +163,6 @@ object OverlayStore {
         }
     }
 
-    // ---------------- 宏延迟策略 ----------------
-
-    /** 三个入口共用：任一页面改动后立即广播给其它页面与执行链。 */
-    fun setDelayMode(mode: MacroDelayMode) {
-        if (_delayProfile.value.mode == mode) return
-        _delayProfile.value = _delayProfile.value.copy(mode = mode)
-        schedulePersist()
-    }
-
-    fun setUnifiedDelayMs(ms: Long) {
-        val safe = ms.coerceIn(0L, MAX_DELAY_MS)
-        if (_delayProfile.value.unifiedMs == safe) return
-        _delayProfile.value = _delayProfile.value.copy(unifiedMs = safe, mode = MacroDelayMode.UNIFIED)
-        schedulePersist()
-    }
-
-    fun setQuickDelayMs(ms: Long) {
-        val safe = ms.coerceIn(0L, MAX_DELAY_MS)
-        if (_delayProfile.value.quickMs == safe) return
-        _delayProfile.value = _delayProfile.value.copy(quickMs = safe, mode = MacroDelayMode.QUICK)
-        schedulePersist()
-    }
-
     // ---------------- widgets ----------------
 
     fun removeWidget(id: String) {
@@ -206,7 +171,7 @@ object OverlayStore {
 
     /**
      * 单个按钮的悬浮显示开关：只改 enabled，不删除宏/绑定，也不触碰位置与样式。
-     * 服务侧 reconcile 按 enabled 过滤并重建视图，开关状态随 widgets_v2 落盘。
+     * 服务侧 reconcile 按 enabled 过滤并重建视图，开关状态随 widgets_v3 落盘。
      */
     fun setWidgetEnabled(id: String, enabled: Boolean) {
         mutateWidgets { current -> current.withWidgetEnabled(id, enabled) }
@@ -342,6 +307,35 @@ object OverlayStore {
         _pendingMacro.value = null
     }
 
+    // ---------------- 脚本备份 / 还原 ----------------
+
+    /** 导出当前全部悬浮配置；调用方负责编码与校验。 */
+    fun snapshotForBackup(): OverlayBackupSnapshot = OverlayBackupSnapshot(
+        widgets = _widgets.value,
+        ball = _ball.value,
+        macros = _macros.value,
+        controlMode = _controlMode.value,
+        overlayEnabled = _overlayEnabled.value,
+    )
+
+    /** 导入前必须已完成整包校验；这里一次性替换内存状态，随后由调用方触发立即落盘。 */
+    @Synchronized
+    fun replaceFromBackup(snapshot: OverlayBackupSnapshot) {
+        _widgets.value = snapshot.widgets
+        _ball.value = snapshot.ball
+        _macros.value = snapshot.macros
+        _controlMode.value = snapshot.controlMode
+        _overlayEnabled.value = snapshot.overlayEnabled
+        _pendingMacro.value = null
+        notifyModeApplied(snapshot.controlMode)
+    }
+
+    /** 等待防抖写入完成后立即落盘，供导入回执确认一致性。 */
+    suspend fun persistNow() {
+        persistJob?.cancel()
+        persistAll()
+    }
+
     // ---------------- 服务拉起 ----------------
 
     /** 创建/保存后服务未运行时自动拉起（仅前台调用方触发，满足 Android 12+ 限制） */
@@ -369,37 +363,27 @@ object OverlayStore {
         }
     }
 
-    private fun persistWidgetsNow(list: List<OverlayWidget>) {
-        scope.launch {
-            writeMutex.withLock {
-                runCatching { appContext!!.overlayStoreDataStore.edit { it[KEY_WIDGETS] = OverlayCodec.encodeWidgets(list) } }
-            }
-        }
-    }
-
     private suspend fun persistAll() {
         val context = appContext ?: return
-        val widgetsJson = OverlayCodec.encodeWidgets(_widgets.value)
-        val ballJson = OverlayCodec.encodeBall(_ball.value)
-        val macrosJson = OverlayCodec.encodeMacros(_macros.value)
+        val widgetsRaw = OverlayCodec.encodeWidgets(_widgets.value)
+        val ballRaw = OverlayCodec.encodeBall(_ball.value)
+        val macrosRaw = OverlayCodec.encodeMacros(_macros.value)
         val modeKey = _controlMode.value.name
-        val delayKey = MacroDelayProfileCodec.encode(_delayProfile.value)
         writeMutex.withLock {
             runCatching {
                 context.overlayStoreDataStore.edit {
-                    it[KEY_WIDGETS] = widgetsJson
-                    it[KEY_BALL] = ballJson
-                    it[KEY_MACROS_V2] = macrosJson
-                    it[KEY_MODE_V2] = modeKey
-                    // 旧键同步回写，回退老版本时不至于丢失模式选择
-                    it[KEY_MODE_V1] = modeKey
+                    it[KEY_WIDGETS] = widgetsRaw
+                    it[KEY_BALL] = ballRaw
+                    it[KEY_MACROS] = macrosRaw
+                    it[KEY_MODE] = modeKey
                     it[KEY_OVERLAY_ENABLED] = _overlayEnabled.value
-                    it[KEY_DELAY_PROFILE] = delayKey
                 }
+            }.onFailure {
+                Diagnostics.record("overlay", "persist_failed", it.message?.take(80).orEmpty())
             }
         }
     }
 
-    /** 固定指令已删除：默认不预置任何按钮，只有用户录制/保存的宏才创建按钮 */
+    /** 默认不预置按钮，只有用户录制/保存的宏才创建按钮。 */
     private fun defaultWidgets(): List<OverlayWidget> = emptyList()
 }

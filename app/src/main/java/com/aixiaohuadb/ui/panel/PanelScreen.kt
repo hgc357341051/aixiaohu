@@ -31,7 +31,6 @@ import com.aixiaohuadb.ui.common.QuietButton
 import com.aixiaohuadb.ui.common.ScreenFrame
 import com.aixiaohuadb.ui.common.StatusBadge
 import com.aixiaohuadb.ui.common.Tone
-import com.aixiaohuadb.ui.macros.MacroDelayControls
 import com.aixiaohuadb.ui.macros.formatMacroDuration
 import com.aixiaohuadb.ui.macros.macroStepDurationMs
 import com.aixiaohuadb.ui.overlay.OverlayControlViewModel
@@ -48,7 +47,6 @@ fun PanelScreen(
     onManageMacros: () -> Unit = {},
 ) {
     val macros by vm.macros.collectAsState()
-    val delayProfile by vm.delayProfile.collectAsState()
     ScreenFrame(
         title = "宏面板",
         subtitle = "任务卡 · 点击直接回放",
@@ -68,15 +66,6 @@ fun PanelScreen(
                 color = Muted,
             )
         }
-
-        Spacer(Modifier.height(Spacing.sm))
-        OpsSectionLabel("MACRO DELAY", "全局统一 · 即时生效")
-        MacroDelayControls(
-            profile = delayProfile,
-            onModeChange = vm::setDelayMode,
-            onUnifiedMsChange = vm::setUnifiedDelayMs,
-            onQuickMsChange = vm::setQuickDelayMs,
-        )
 
         Spacer(Modifier.height(Spacing.sm))
         OpsHeroCard(

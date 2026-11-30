@@ -19,10 +19,6 @@ import android.widget.TextView
 import android.widget.Switch
 import androidx.core.content.ContextCompat
 import com.aixiaohuadb.R
-import com.aixiaohuadb.service.MacroDelayMode
-import com.aixiaohuadb.service.MacroDelayProfile
-import com.aixiaohuadb.service.MACRO_QUICK_DELAYS_MS
-import com.aixiaohuadb.service.formatDelayMs
 
 /** 悬浮控件视图工厂与样式；参数调整通过回调交回服务处理 */
 internal object OverlayViews {
@@ -146,9 +142,6 @@ internal object OverlayViews {
         val onBallVisibleChange: (Boolean) -> Unit,
         /** 选中宏按钮时的显隐；只隐藏悬浮件，宏与绑定保留。 */
         val onWidgetVisibleChange: (Boolean) -> Unit,
-        val onDelayModeChange: (MacroDelayMode) -> Unit,
-        val onUnifiedDelayMsChange: (Long) -> Unit,
-        val onQuickDelayMsChange: (Long) -> Unit,
         val onModeChange: (ControlMode) -> Unit,
         val onVoiceBlocked: () -> Unit,
         val onPauseVoice: () -> Unit,
@@ -188,7 +181,6 @@ internal object OverlayViews {
         widgetVisible: Boolean,
         /** 目标筛选：0 全部 / 1 显示中 / 2 已隐藏。 */
         targetFilter: Int,
-        delayProfile: MacroDelayProfile,
         mode: ControlMode,
         statusText: String,
         voicePaused: Boolean,
@@ -475,66 +467,15 @@ internal object OverlayViews {
 
         // ---- 页 2：设置（延迟策略 + 高级入口） ----
         val pageSettings = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-        pageSettings.addView(sectionLabel("延迟 · 快捷同步"))
-        val modeRowDelay = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
-        listOf(
-            "保留" to MacroDelayMode.KEEP,
-            "统一" to MacroDelayMode.UNIFIED,
-            "快捷" to MacroDelayMode.QUICK,
-        ).forEachIndexed { index, (label, target) ->
-            modeRowDelay.addView(
-                smallChip(label, delayProfile.mode == target) { cbs.onDelayModeChange(target) }.apply {
-                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                        if (index > 0) setMargins(dp(context, 6f), 0, 0, 0)
-                    }
-                },
-            )
-        }
-        pageSettings.addView(modeRowDelay)
-
-        val quickRow = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(0, dp(context, 6f), 0, 0)
-        }
-        MACRO_QUICK_DELAYS_MS.forEachIndexed { index, ms ->
-            quickRow.addView(
-                smallChip(
-                    formatDelayMs(ms),
-                    delayProfile.mode == MacroDelayMode.QUICK && delayProfile.quickMs == ms,
-                ) { cbs.onQuickDelayMsChange(ms) }.apply {
-                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                        if (index > 0) setMargins(dp(context, 4f), 0, 0, 0)
-                    }
-                },
-            )
-        }
-        pageSettings.addView(quickRow)
-
-        if (delayProfile.mode == MacroDelayMode.UNIFIED) {
-            val unifiedRow = LinearLayout(context).apply {
-                orientation = LinearLayout.HORIZONTAL
-                setPadding(0, dp(context, 6f), 0, 0)
-            }
-            unifiedRow.addView(smallChip("−0.1 秒", false) {
-                cbs.onUnifiedDelayMsChange((delayProfile.unifiedMs - 100L).coerceAtLeast(0L))
-            })
-            unifiedRow.addView(text(formatDelayMs(delayProfile.unifiedMs), 11f, PANEL_STROKE_BRIGHT, bold = true).apply {
-                gravity = Gravity.CENTER
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            })
-            unifiedRow.addView(smallChip("+0.1 秒", false) {
-                cbs.onUnifiedDelayMsChange((delayProfile.unifiedMs + 100L).coerceAtMost(60_000L))
-            })
-            pageSettings.addView(unifiedRow)
-        }
+        pageSettings.addView(sectionLabel("按键映射"))
         pageSettings.addView(text(
-            when (delayProfile.mode) {
-                MacroDelayMode.KEEP -> "沿用录制间隔；快捷档位可直接覆盖"
-                MacroDelayMode.UNIFIED -> "所有步骤统一为同一秒数，宏工作台同步显示"
-                MacroDelayMode.QUICK -> "快捷档位已同步到宏工作台，下一次点击即生效"
-            },
+            "每条脚本指令单独保存延迟与按键映射；音量加/减会拦截系统音量，单击/双击使用耳机/媒体键。",
             10f, MUTED,
-        ).apply { setPadding(0, dp(context, 5f), 0, 0) })
+        ).apply { setPadding(0, dp(context, 6f), 0, 0) })
+        pageSettings.addView(text(
+            "设置入口：宏工作台 → 展开某一步 → 延迟秒数 / 按键映射。",
+            10f, PANEL_STROKE_BRIGHT,
+        ).apply { setPadding(0, dp(context, 4f), 0, 0) })
         pageSettings.addView(sectionLabel("更多"))
         pageSettings.addView(actionButton("打开完整设置", cbs.onOpenSettings).apply {
             layoutParams = LinearLayout.LayoutParams(

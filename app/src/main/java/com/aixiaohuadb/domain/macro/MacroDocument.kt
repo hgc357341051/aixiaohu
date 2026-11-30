@@ -3,6 +3,7 @@ package com.aixiaohuadb.domain.macro
 import com.aixiaohuadb.exec.ExecStep
 import com.aixiaohuadb.exec.GesturePoint
 import com.aixiaohuadb.exec.GesturePointer
+import com.aixiaohuadb.exec.MacroKeyTrigger
 import java.util.UUID
 
 /** 录制时的物理屏幕参数；仅用于诊断与坐标兜底，回放不以它为准。 */
@@ -25,6 +26,8 @@ sealed interface MacroStep {
     val id: String
     /** 本步开始前等待；录制时由两次操作的抬手间隔得到。 */
     val delayBeforeMs: Long
+    /** 本步独立按键映射；默认不映射，不写全局配置。 */
+    val keyTrigger: MacroKeyTrigger
 
     data class Tap(
         override val id: String = newId(),
@@ -32,6 +35,7 @@ sealed interface MacroStep {
         val x: Float,
         val y: Float,
         val durationMs: Int = DEFAULT_TAP_MS,
+        override val keyTrigger: MacroKeyTrigger = MacroKeyTrigger.NONE,
     ) : MacroStep
 
     data class Swipe(
@@ -39,6 +43,7 @@ sealed interface MacroStep {
         override val delayBeforeMs: Long = 0L,
         val points: List<NormPoint>,
         val durationMs: Int = DEFAULT_SWIPE_MS,
+        override val keyTrigger: MacroKeyTrigger = MacroKeyTrigger.NONE,
     ) : MacroStep {
         val start: NormPoint get() = points.firstOrNull() ?: NormPoint(0.5f, 0.5f)
         val end: NormPoint get() = points.lastOrNull() ?: start
@@ -50,12 +55,14 @@ sealed interface MacroStep {
         val x: Float,
         val y: Float,
         val durationMs: Int = DEFAULT_LONG_PRESS_MS,
+        override val keyTrigger: MacroKeyTrigger = MacroKeyTrigger.NONE,
     ) : MacroStep
 
     data class Wait(
         override val id: String = newId(),
         override val delayBeforeMs: Long = 0L,
         val waitMs: Long = 500L,
+        override val keyTrigger: MacroKeyTrigger = MacroKeyTrigger.NONE,
     ) : MacroStep
 
     companion object {
@@ -71,7 +78,7 @@ sealed interface MacroStep {
 
 /**
  * 宏文档：录制、编辑、存储的唯一模型。
- * [schemaVersion] 必须显式存在，迁移按版本链执行；禁止用"默认值猜"处理语义变更。
+ * [schemaVersion] 必须显式存在且与 [VERSION] 完全一致；项目未发布，不保留旧版本兼容。
  */
 data class MacroDocument(
     val schemaVersion: Int = VERSION,
@@ -99,7 +106,7 @@ data class MacroDocument(
         copy(steps = steps, updatedAt = System.currentTimeMillis())
 
     companion object {
-        const val VERSION = 1
+        const val VERSION = 2
 
         fun empty(name: String, screen: ScreenSpec): MacroDocument {
             val now = System.currentTimeMillis()
@@ -141,6 +148,7 @@ object MacroAdapter {
                     y = baseY(step.y),
                     key = "tap",
                     delayAfterMs = delayAfter,
+                    keyTrigger = step.keyTrigger,
                 )
 
                 is MacroStep.Swipe -> {
@@ -156,6 +164,7 @@ object MacroAdapter {
                             MacroStep.MAX_DURATION_MS,
                         ),
                         delayAfterMs = delayAfter,
+                        keyTrigger = step.keyTrigger,
                     )
                 }
 
@@ -173,22 +182,24 @@ object MacroAdapter {
                             MacroStep.MAX_DURATION_MS,
                         ),
                         delayAfterMs = delayAfter,
+                        keyTrigger = step.keyTrigger,
                     )
                 }
 
-                is MacroStep.Wait -> ExecStep.Wait(step.waitMs)
+                is MacroStep.Wait -> ExecStep.Wait(step.waitMs, step.keyTrigger)
             }
         }
         return out
     }
 
-    /** 录制/导入的基准坐标步骤 → 强类型文档步骤，保证旧宏能进入新编辑器。 */
+    /** 录制/执行步骤 → 强类型文档步骤，供编辑器继续修改。 */
     fun fromExecSteps(steps: List<ExecStep>): List<MacroStep> = steps.mapNotNull { step ->
         when (step) {
             is ExecStep.Tap -> MacroStep.Tap(
                 x = unitX(step.x),
                 y = unitY(step.y),
                 delayBeforeMs = step.delayAfterMs,
+                keyTrigger = step.keyTrigger,
             )
 
             is ExecStep.Swipe -> MacroStep.Swipe(
@@ -201,6 +212,7 @@ object MacroAdapter {
                     MacroStep.MAX_DURATION_MS,
                 ),
                 delayBeforeMs = step.delayAfterMs,
+                keyTrigger = step.keyTrigger,
             )
 
             is ExecStep.MultiGesture -> step.pointers.firstOrNull()?.let { pointer ->
@@ -213,10 +225,11 @@ object MacroAdapter {
                         MacroStep.MAX_DURATION_MS,
                     ),
                     delayBeforeMs = step.delayAfterMs,
+                    keyTrigger = step.keyTrigger,
                 )
             }
 
-            is ExecStep.Wait -> MacroStep.Wait(waitMs = step.ms)
+            is ExecStep.Wait -> MacroStep.Wait(waitMs = step.ms, keyTrigger = step.keyTrigger)
 
             is ExecStep.Verify -> null
         }

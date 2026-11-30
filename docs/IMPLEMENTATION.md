@@ -16,8 +16,9 @@
 5. **数据层**：Preferences DataStore 持久化开关、模式、灵敏度、delegate、阈值、声纹与反馈；`LabelBook` 完整定义 6 唤醒标签、15 指令标签、ACTION×OBJECT、C0–C4；assets 内置 manifest.json / labels.json。
 6. **服务**：`VoiceForegroundService`（常驻通知 + 暂停/退出/恢复 action）、`VoiceAccessibilityService`（手势点击 + XML 配置）、`FloatingBallService`（悬浮窗拖拽/单击/双击/长按，无权限自动不可用）。
 7. **UI**：15 个导航项全部实现（9 screens，home 参数化 7 态）；7 态深色状态卡含呼吸/脉冲/波形/倒计时动画并遵循 reduce-motion；底部 TabBar、通知栏覆盖层、C1 退出确认框、声纹删除确认框；颜色 token 与原型 CSS 一一对应。
-8. **测试**：`VoiceStateMachineTest`、`CoordinateMapperTest`、`LabelBookTest`、`FeatureWindowTest`、`ExecutorChainFallbackTest`、`CommandValidatorTest`、`AdbInputExecutorTest`、`AdbNetworkTest`、`AdbErrorsTest`、`AdbStatusTest`（10 个测试类 / 47 个用例，全部通过）；CI 配置 `testDevDebugUnitTest`。
-9. **CI/文档**：`.github/workflows/build.yml` 任意 push 触发，Temurin JDK 17 + setup-android + assembleDevDebug + testDevDebugUnitTest，上传带 commit sha 的 APK 并发布 prerelease Release；`README.md` 含构建、模型替换、内嵌 ADB 连接引导与安全声明。
+8. **测试**：`VoiceStateMachineTest`、`CoordinateMapperTest`、`LabelBookTest`、`FeatureWindowTest`、`ExecutorChainFallbackTest`、`CommandValidatorTest`、`AdbInputExecutorTest`、`AdbNetworkTest`、`AdbErrorsTest`、`AdbStatusTest`，以及宏 codec / 延迟 / 控制模式 / 悬浮配置 / 备份包的 JVM 单测；本地 `testDevDebugUnitTest` 通过 44 套件 / 254 用例，0 失败、0 跳过。CI 配置 `testDevDebugUnitTest`。
+9. **CI/文档**：`.github/workflows/build.yml` 任意 push 触发，Temurin JDK 17 + setup-android + assembleDevDebug + testDevDebugUnitTest，上传带 commit sha 的 APK 并发布 prerelease Release；`README.md` 含构建、模型替换、内嵌 ADB 连接引导、脚本备份与安全声明。
+10. **App 内置备份与还原**：`OverlayBackupCodec` 使用 `voice-control-script-bundle` / `schemaVersion=2` 整包格式，校验语义字段 SHA-256、计数、未知字段、重复 id、孤立按钮引用和控制模式；`BackupAccess` + `BackupManager` 提供设置页内的导出、系统文件选择器多文件批量导入、整包校验与一次性替换；`BackupSettingsStore` 保存 WebDAV 配置，`WebDavClient` 基于 GitHub 开源库 sardine-next 1.0.2 实现目录探测、PUT、GET 与抢占式 Basic Auth；`BackupScreen` / `BackupViewModel` 给出结果明细与失败原因。不依赖 Python 脚本、adb 广播或外部 Receiver。
 
 ## 文件统计
 

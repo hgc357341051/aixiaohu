@@ -51,6 +51,7 @@ fun SettingsScreen(
     onOverlay: () -> Unit,
     onPermissions: () -> Unit,
     onDiagnostics: () -> Unit,
+    onBackup: () -> Unit,
     onDebug: () -> Unit,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -210,6 +211,8 @@ fun SettingsScreen(
                 color = Muted,
                 modifier = Modifier.padding(top = Spacing.sm),
             )
+            Spacer(Modifier.height(Spacing.sm))
+            QuietButton(text = "脚本备份 / 还原（导出、批量导入、WebDAV）", onClick = onBackup)
             if (BuildConfig.DEBUG_PAGE_VISIBLE) {
                 Spacer(Modifier.height(Spacing.sm))
                 QuietButton(text = "调试页（dev）", onClick = onDebug)

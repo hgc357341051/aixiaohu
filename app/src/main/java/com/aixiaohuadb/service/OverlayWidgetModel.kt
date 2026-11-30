@@ -2,18 +2,17 @@ package com.aixiaohuadb.service
 
 import com.aixiaohuadb.exec.ExecStep
 
-/** 控件类型：预置指令按钮 / 自定义录制宏按钮 */
-enum class WidgetKind { COMMAND, MACRO }
+/** 悬浮控件只剩自定义录制宏按钮；预置固定指令已彻底删除。 */
+enum class WidgetKind { MACRO }
 
 /**
- * 统一悬浮控件：预置指令与自定义宏共用一套配置。
- * id 稳定唯一："cmd:{0..13}" / "macro:{>=1000}"；fx/fy 为归一化位置（0~1）。
+ * 统一悬浮控件：自定义录制宏按钮。
+ * id 稳定唯一："macro:{>=1000}"；fx/fy 为归一化位置（0~1）。
  */
 data class OverlayWidget(
     val id: String,
-    val kind: WidgetKind,
-    val commandId: Int = -1,
-    val macroId: Long = -1,
+    val kind: WidgetKind = WidgetKind.MACRO,
+    val macroId: Long,
     val label: String,
     val sizeDp: Int = DEFAULT_SIZE_DP,
     val alphaPercent: Int = DEFAULT_ALPHA,
@@ -29,9 +28,6 @@ data class OverlayWidget(
         const val MAX_ALPHA = 100
         const val DEFAULT_SIZE_DP = 56
         const val DEFAULT_ALPHA = 88
-
-        fun commandIdOf(id: String): Int? =
-            if (id.startsWith("cmd:")) id.removePrefix("cmd:").toIntOrNull() else null
 
         fun macroIdOf(id: String): Long? =
             if (id.startsWith("macro:")) id.removePrefix("macro:").toLongOrNull() else null
@@ -50,7 +46,7 @@ data class BallConfig(
 
 /**
  * 自定义宏：录制得到的步骤序列，Tap 为 1080×2340 基准坐标。
- * macroId 从 1000 起，与预置指令 0~14 隔离；执行由 MacroResolver 直接构造 CommandAction。
+ * macroId 从 1000 起；执行由 MacroResolver 直接构造 CommandAction。
  */
 data class MacroConfig(
     val macroId: Long,

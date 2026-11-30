@@ -39,8 +39,8 @@ import com.aixiaohuadb.macro.MacroBindingStore
 import com.aixiaohuadb.monitor.Telemetry
 import com.aixiaohuadb.service.ControlMode
 import com.aixiaohuadb.service.MacroResolver
+import com.aixiaohuadb.service.OverlayControlService
 import com.aixiaohuadb.service.OverlayStore
-import com.aixiaohuadb.service.withDelayProfile
 import com.aixiaohuadb.service.VoiceAccessibilityService
 import com.aixiaohuadb.service.VoiceForegroundService
 import com.aixiaohuadb.voice.VoiceLifecycleController
@@ -331,16 +331,23 @@ class AppContainer(private val context: Context) {
         val combinedGuard = ExecutionGuard { token.guard.isCancelled() || extraGuard.isCancelled() }
         val manualChain = buildExecutorChain(combinedGuard)
         val budget = executionBudgetMs(action.steps)
-        return withContext(Dispatchers.IO) {
-            try {
-                withTimeout(budget) { manualChain.execute(action) }
-            } catch (e: TimeoutCancellationException) {
-                ExecResult(false, "执行超时")
-            } catch (e: CancellationException) {
-                ExecResult(false, if (extraGuard.isCancelled()) "游戏已切后台，回放已中断" else "手动回放已取消")
-            } catch (e: Exception) {
-                ExecResult(false, "执行异常：${e.message ?: "未知错误"}")
+        // 回放期间悬浮球/指令按钮/面板只接收不到触摸，避免 ADB/无障碍点击落到自身窗口。
+        // 用引用计数包裹全部手动链：宏卡片、悬浮按钮、按键映射共用同一道防误触闸门。
+        OverlayControlService.beginMacroPlayback()
+        try {
+            return withContext(Dispatchers.IO) {
+                try {
+                    withTimeout(budget) { manualChain.execute(action) }
+                } catch (e: TimeoutCancellationException) {
+                    ExecResult(false, "执行超时")
+                } catch (e: CancellationException) {
+                    ExecResult(false, if (extraGuard.isCancelled()) "游戏已切后台，回放已中断" else "手动回放已取消")
+                } catch (e: Exception) {
+                    ExecResult(false, "执行异常：${e.message ?: "未知错误"}")
+                }
             }
+        } finally {
+            OverlayControlService.endMacroPlayback()
         }
     }
 
@@ -348,9 +355,9 @@ class AppContainer(private val context: Context) {
     suspend fun executeMacro(macroId: Long): ExecResult {
         val macro = OverlayStore.macros.value.firstOrNull { it.macroId == macroId }
             ?: return ExecResult(false, "宏不存在")
-        // 延迟策略在回放前套用：用户在游戏面板/宏工作台改完立即生效，不必重新进编辑器保存。
-        val effective = macro.copy(steps = macro.steps.withDelayProfile(OverlayStore.delayProfile.value))
-        return executeManual(MacroResolver.buildCommandAction(effective))
+        // 每条步骤的 delayBeforeMs 已随宏保存并映射到 ExecStep.delayAfterMs，
+        // 回放时不再套用全局覆盖，避免一条宏改延迟影响其它宏。
+        return executeManual(MacroResolver.buildCommandAction(macro))
     }
 
     private fun publishMetrics(snapshot: VoiceMetrics) {

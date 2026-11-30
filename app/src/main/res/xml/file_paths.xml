@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
-    <!-- 只放开单帧截图缓存目录；filesDir 内含 ADB 私钥与审计日志，绝不暴露 -->
+    <!-- 只放开单帧截图缓存与用户主动创建的备份目录；其它应用私有数据不暴露 -->
     <cache-path name="snapshot" path="snapshot/" />
+    <external-files-path name="backups" path="backups/" />
 </paths>

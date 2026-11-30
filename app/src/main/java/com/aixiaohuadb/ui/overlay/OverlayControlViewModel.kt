@@ -6,8 +6,6 @@ import com.aixiaohuadb.di.AppContainer
 import com.aixiaohuadb.service.BallConfig
 import com.aixiaohuadb.service.ControlMode
 import com.aixiaohuadb.service.MacroConfig
-import com.aixiaohuadb.service.MacroDelayMode
-import com.aixiaohuadb.service.MacroDelayProfile
 import com.aixiaohuadb.service.OverlayStore
 import com.aixiaohuadb.service.OverlayWidget
 import com.aixiaohuadb.voice.VoiceStartReason
@@ -23,7 +21,6 @@ class OverlayControlViewModel(private val container: AppContainer) : ViewModel()
     val pendingMacro: StateFlow<MacroConfig?> = OverlayStore.pendingMacro
     val controlMode: StateFlow<ControlMode> = OverlayStore.controlMode
     val overlayEnabled: StateFlow<Boolean> = OverlayStore.overlayEnabled
-    val delayProfile: StateFlow<MacroDelayProfile> = OverlayStore.delayProfile
     val voiceEnabled: StateFlow<Boolean> = container.voiceLifecycle.voiceEnabled
     val voiceState = container.voiceLifecycle.state
     val bindings = container.macroBindingStore.bindings
@@ -61,11 +58,6 @@ class OverlayControlViewModel(private val container: AppContainer) : ViewModel()
 
     fun setAllWidgetsEnabled(enabled: Boolean) = OverlayStore.setAllWidgetsEnabled(enabled)
     fun setAllWidgetsLocked(locked: Boolean) = OverlayStore.setAllWidgetsLocked(locked)
-
-    /** 延迟策略三个入口共用同一 Store；任意页面修改立即影响执行链与编辑器。 */
-    fun setDelayMode(mode: MacroDelayMode) = OverlayStore.setDelayMode(mode)
-    fun setUnifiedDelayMs(ms: Long) = OverlayStore.setUnifiedDelayMs(ms)
-    fun setQuickDelayMs(ms: Long) = OverlayStore.setQuickDelayMs(ms)
 
     fun updateWidgetLive(id: String, sizeDp: Int, alphaPercent: Int) =
         OverlayStore.updateWidgetLive(id, sizeDp, alphaPercent)

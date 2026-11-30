@@ -32,14 +32,15 @@ enum class ControlMode {
         val DEFAULT: ControlMode = ACCESSIBILITY
 
         /**
-         * DataStore 字符串还原。旧 MANUAL/manual 与非法值一律回退 ACCESSIBILITY，
-         * 绝不回退到 VOICE（冷启动不得意外拾音）。
+         * DataStore 字符串还原。只接受当前三种模式；MANUAL 等旧值视为非法数据，
+         * 由存储层显式兜底为 ACCESSIBILITY，绝不回退到 VOICE（冷启动不得意外拾音）。
          */
         fun fromKey(key: String?): ControlMode = when (key) {
+            null -> DEFAULT
             "VOICE" -> VOICE
             "ADB" -> ADB
-            "ACCESSIBILITY", "MANUAL", "manual", null -> ACCESSIBILITY
-            else -> ACCESSIBILITY
+            "ACCESSIBILITY" -> ACCESSIBILITY
+            else -> throw IllegalArgumentException("未知控制模式：$key")
         }
     }
 }

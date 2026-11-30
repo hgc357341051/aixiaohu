@@ -1,5 +1,7 @@
 package com.aixiaohuadb.domain.macro
 
+import com.aixiaohuadb.exec.MacroKeyTrigger
+
 /** 编解码失败：调用方必须显式处理，不允许静默丢弃用户宏。 */
 class MacroCodecException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
@@ -7,8 +9,8 @@ class MacroCodecException(message: String, cause: Throwable? = null) : Exception
  * 宏文档 JSON 编解码。
  *
  * 约定：
- * - 解析失败抛 [MacroCodecException]，绝不返回空文档（旧实现解析失败会覆盖原文件）。
- * - 未知字段忽略；版本号高于 [MacroDocument.VERSION] 直接拒绝，避免降级写坏数据。
+ * - 只接受 schemaVersion 完全等于 [MacroDocument.VERSION] 的文档；项目未发布，不做旧版本兼容。
+ * - 解码失败抛 [MacroCodecException]，绝不返回空文档或猜默认值。
  * - 字段名短，便于单文件存储与人工排查。
  */
 object MacroCodec {
@@ -29,19 +31,22 @@ object MacroCodec {
 
     fun decode(text: String): MacroDocument {
         val root = parseObject(text, "宏")
-        val version = root.int("schemaVersion", 0)
-        if (version <= 0) throw MacroCodecException("宏缺少 schemaVersion")
-        if (version > MacroDocument.VERSION) {
-            throw MacroCodecException("宏版本 $version 高于当前支持的 ${MacroDocument.VERSION}，请升级应用")
+        val version = root.requiredInt("schemaVersion")
+        if (version != MacroDocument.VERSION) {
+            throw MacroCodecException(
+                "宏版本 $version 与当前支持的 ${MacroDocument.VERSION} 不一致；本项目不做旧版本兼容",
+            )
         }
 
-        val id = root.string("id").takeIf { it.isNotBlank() } ?: throw MacroCodecException("宏缺少 id")
-        val name = root.string("name").ifBlank { "未命名宏" }
+        val id = root.requiredString("id").takeIf { it.isNotBlank() }
+            ?: throw MacroCodecException("宏缺少 id")
+        val name = root.requiredString("name").takeIf { it.isNotBlank() }
+            ?: throw MacroCodecException("宏缺少 name")
         val screenObj = root["screen"] as? JsonValue.Obj ?: throw MacroCodecException("宏缺少 screen")
         val screen = ScreenSpec(
-            width = screenObj.int("w", 0),
-            height = screenObj.int("h", 0),
-            rotation = screenObj.int("r", 0),
+            width = screenObj.requiredInt("w"),
+            height = screenObj.requiredInt("h"),
+            rotation = screenObj.requiredInt("r"),
         )
         if (screen.width <= 0 || screen.height <= 0) {
             throw MacroCodecException("宏的屏幕尺寸无效")
@@ -59,8 +64,8 @@ object MacroCodec {
             schemaVersion = version,
             id = id,
             name = name,
-            createdAt = root.long("createdAt", 0L),
-            updatedAt = root.long("updatedAt", 0L),
+            createdAt = root.requiredLong("createdAt"),
+            updatedAt = root.requiredLong("updatedAt"),
             screen = screen,
             steps = steps,
         )
@@ -87,6 +92,7 @@ object MacroCodec {
             "t" to JsonValue.Str(TYPE_TAP),
             "id" to JsonValue.Str(step.id),
             "delay" to JsonValue.Num(step.delayBeforeMs.toDouble()),
+            "key" to JsonValue.Str(step.keyTrigger.storageKey),
             "x" to JsonValue.Num(step.x.toDouble()),
             "y" to JsonValue.Num(step.y.toDouble()),
             "dur" to JsonValue.Num(step.durationMs.toDouble()),
@@ -96,6 +102,7 @@ object MacroCodec {
             "t" to JsonValue.Str(TYPE_SWIPE),
             "id" to JsonValue.Str(step.id),
             "delay" to JsonValue.Num(step.delayBeforeMs.toDouble()),
+            "key" to JsonValue.Str(step.keyTrigger.storageKey),
             "pts" to JsonValue.Arr(step.points.map {
                 JsonValue.Arr(listOf(JsonValue.Num(it.x.toDouble()), JsonValue.Num(it.y.toDouble())))
             }),
@@ -106,6 +113,7 @@ object MacroCodec {
             "t" to JsonValue.Str(TYPE_LONG_PRESS),
             "id" to JsonValue.Str(step.id),
             "delay" to JsonValue.Num(step.delayBeforeMs.toDouble()),
+            "key" to JsonValue.Str(step.keyTrigger.storageKey),
             "x" to JsonValue.Num(step.x.toDouble()),
             "y" to JsonValue.Num(step.y.toDouble()),
             "dur" to JsonValue.Num(step.durationMs.toDouble()),
@@ -115,48 +123,65 @@ object MacroCodec {
             "t" to JsonValue.Str(TYPE_WAIT),
             "id" to JsonValue.Str(step.id),
             "delay" to JsonValue.Num(step.delayBeforeMs.toDouble()),
+            "key" to JsonValue.Str(step.keyTrigger.storageKey),
             "ms" to JsonValue.Num(step.waitMs.toDouble()),
         ))
     }
 
     private fun decodeStep(json: JsonValue.Obj, index: Int): MacroStep {
-        val type = json.string("t")
-        val id = json.string("id").ifBlank { MacroStep.newId() }
-        val delay = json.long("delay", 0L).coerceIn(0L, 60_000L)
+        val label = "第 ${index + 1} 步"
+        val type = json.requiredString("t")
+        val id = json.requiredString("id").takeIf { it.isNotBlank() }
+            ?: throw MacroCodecException("$label 缺少 id")
+        val delay = json.requiredLong("delay").coerceIn(0L, 60_000L)
+        val trigger = runCatching { MacroKeyTrigger.fromStorage(json.requiredString("key")) }
+            .getOrElse { throw MacroCodecException("$label 按键映射非法：${it.message}", it) }
 
-        fun unit(key: String): Float {
-            val value = (json[key] as? JsonValue.Num)?.value
-                ?: throw MacroCodecException("第 ${index + 1} 步缺少坐标 $key")
-            return value.toFloat().coerceIn(0f, 1f)
-        }
+        fun unit(key: String): Float = json.requiredDouble(key)
+            .toFloat().coerceIn(0f, 1f)
 
-        fun duration(): Int = json.int("dur", MacroStep.DEFAULT_TAP_MS)
+        fun duration(): Int = json.requiredInt("dur")
             .coerceIn(MacroStep.MIN_DURATION_MS, MacroStep.MAX_DURATION_MS)
 
         return when (type) {
-            TYPE_TAP -> MacroStep.Tap(id, delay, unit("x"), unit("y"), duration())
+            TYPE_TAP -> MacroStep.Tap(
+                id = id,
+                delayBeforeMs = delay,
+                x = unit("x"),
+                y = unit("y"),
+                durationMs = duration(),
+                keyTrigger = trigger,
+            )
 
-            TYPE_LONG_PRESS -> MacroStep.LongPress(id, delay, unit("x"), unit("y"), duration())
+            TYPE_LONG_PRESS -> MacroStep.LongPress(
+                id = id,
+                delayBeforeMs = delay,
+                x = unit("x"),
+                y = unit("y"),
+                durationMs = duration(),
+                keyTrigger = trigger,
+            )
 
             TYPE_WAIT -> MacroStep.Wait(
                 id = id,
                 delayBeforeMs = delay,
-                waitMs = json.long("ms", 500L).coerceIn(0L, 60_000L),
+                waitMs = json.requiredLong("ms").coerceIn(0L, 60_000L),
+                keyTrigger = trigger,
             )
 
             TYPE_SWIPE -> {
                 val pointsJson = json["pts"] as? JsonValue.Arr
-                    ?: throw MacroCodecException("第 ${index + 1} 步缺少轨迹点")
+                    ?: throw MacroCodecException("$label 缺少轨迹点")
                 if (pointsJson.size < 2) {
-                    throw MacroCodecException("第 ${index + 1} 步轨迹点少于 2 个")
+                    throw MacroCodecException("$label 轨迹点少于 2 个")
                 }
                 val points = ArrayList<NormPoint>(pointsJson.size)
                 for (i in 0 until pointsJson.size) {
                     val pair = pointsJson[i] as? JsonValue.Arr
-                    if (pair == null || pair.size < 2 ||
+                    if (pair == null || pair.size != 2 ||
                         pair[0] !is JsonValue.Num || pair[1] !is JsonValue.Num
                     ) {
-                        throw MacroCodecException("第 ${index + 1} 步第 ${i + 1} 个轨迹点无效")
+                        throw MacroCodecException("$label 第 ${i + 1} 个轨迹点无效")
                     }
                     points += NormPoint.of(
                         (pair[0] as JsonValue.Num).value.toFloat(),
@@ -167,12 +192,13 @@ object MacroCodec {
                     id = id,
                     delayBeforeMs = delay,
                     points = points,
-                    durationMs = json.int("dur", MacroStep.DEFAULT_SWIPE_MS)
+                    durationMs = json.requiredInt("dur")
                         .coerceIn(MacroStep.MIN_DURATION_MS, MacroStep.MAX_DURATION_MS),
+                    keyTrigger = trigger,
                 )
             }
 
-            else -> throw MacroCodecException("第 ${index + 1} 步类型未知：$type")
+            else -> throw MacroCodecException("$label 类型未知：$type")
         }
     }
 
@@ -182,19 +208,28 @@ object MacroCodec {
         return value as? JsonValue.Obj ?: throw MacroCodecException("$what JSON 不是对象")
     }
 
-    private fun JsonValue.Obj.string(key: String): String =
-        (this[key] as? JsonValue.Str)?.value ?: ""
+    private fun JsonValue.Obj.requiredString(key: String): String =
+        (this[key] as? JsonValue.Str)?.value ?: throw MacroCodecException("缺少字段 $key")
 
-    private fun JsonValue.Obj.int(key: String, fallback: Int): Int {
-        val number = (this[key] as? JsonValue.Num)?.value ?: return fallback
-        if (!number.isFinite()) return fallback
+    private fun JsonValue.Obj.requiredInt(key: String): Int {
+        val number = (this[key] as? JsonValue.Num)?.value
+            ?: throw MacroCodecException("缺少字段 $key")
+        if (!number.isFinite()) throw MacroCodecException("字段 $key 不是有限数字")
         return number.toInt()
     }
 
-    private fun JsonValue.Obj.long(key: String, fallback: Long): Long {
-        val number = (this[key] as? JsonValue.Num)?.value ?: return fallback
-        if (!number.isFinite()) return fallback
+    private fun JsonValue.Obj.requiredLong(key: String): Long {
+        val number = (this[key] as? JsonValue.Num)?.value
+            ?: throw MacroCodecException("缺少字段 $key")
+        if (!number.isFinite()) throw MacroCodecException("字段 $key 不是有限数字")
         return number.toLong()
+    }
+
+    private fun JsonValue.Obj.requiredDouble(key: String): Double {
+        val number = (this[key] as? JsonValue.Num)?.value
+            ?: throw MacroCodecException("缺少字段 $key")
+        if (!number.isFinite()) throw MacroCodecException("字段 $key 不是有限数字")
+        return number
     }
 
     private const val TYPE_TAP = "tap"

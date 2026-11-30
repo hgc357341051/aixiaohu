@@ -16,7 +16,6 @@ class MappingViewModel : ViewModel() {
     fun previewCode(steps: List<ExecStep>): String {
         val sb = StringBuilder("# 宏步骤 · 基准 1080x2340，运行时按当前分辨率换算\n")
         steps.forEach { step ->
-            @Suppress("DEPRECATION")
             when (step) {
                 is ExecStep.Tap -> sb.append("Tap(x=${step.x}, y=${step.y}, delayAfterMs=${step.delayAfterMs})\n")
                 is ExecStep.Swipe -> sb.append(
@@ -27,7 +26,7 @@ class MappingViewModel : ViewModel() {
                     "MultiGesture(${step.pointers.size}指, ${step.durationMs}ms, " +
                         "delayAfterMs=${step.delayAfterMs})\n",
                 )
-                is ExecStep.Wait -> sb.append("Wait(ms=${step.ms})  # 旧数据兼容\n")
+                is ExecStep.Wait -> sb.append("Wait(ms=${step.ms})  # 显式等待\n")
                 is ExecStep.Verify -> sb.append("# verify ${step.key}\n")
             }
         }
