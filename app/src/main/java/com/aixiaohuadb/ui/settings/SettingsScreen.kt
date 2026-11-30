@@ -1,5 +1,7 @@
 package com.aixiaohuadb.ui.settings
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -14,6 +16,7 @@ import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VideogameAsset
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -27,9 +30,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.aixiaohuadb.BuildConfig
+import com.aixiaohuadb.config.AsrMode
+import com.aixiaohuadb.config.RecognitionSource
 import com.aixiaohuadb.config.Sensitivity
 import com.aixiaohuadb.config.WakeMode
 import com.aixiaohuadb.inference.api.Delegate
+import com.aixiaohuadb.inference.vosk.DownloadState
 import com.aixiaohuadb.service.ControlMode
 import com.aixiaohuadb.ui.common.PillChip
 import com.aixiaohuadb.ui.common.QuietButton
@@ -73,6 +79,21 @@ fun SettingsScreen(
     val config by vm.config.collectAsState()
     val controlMode by vm.controlMode.collectAsState()
     val voiceEnabled by vm.voiceEnabled.collectAsState()
+    val lifecycleState by vm.voiceLifecycleState.collectAsState()
+    val voiceRunning = lifecycleState == com.aixiaohuadb.voice.VoiceLifecycleState.RUNNING ||
+        lifecycleState == com.aixiaohuadb.voice.VoiceLifecycleState.PAUSED
+    val voiceStateHint = when {
+        voiceRunning -> "运行中 · 麦克风与模型已加载"
+        lifecycleState == com.aixiaohuadb.voice.VoiceLifecycleState.STOPPED ->
+            "已记住开启 · 本次未自动拾音，点开关启动"
+        else -> "默认关闭；开启才会启动麦克风、模型与常驻通知"
+    }
+    val asrMessage by vm.asrMessage.collectAsState()
+    val modelStatus by vm.modelStatus.collectAsState()
+    val download by vm.downloadProgress.collectAsState()
+    val importVoskModel = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) vm.installVoskModel(uri)
+    }
     var pendingVoice by remember { mutableStateOf(false) }
     ScreenFrame(
         title = "设置",
@@ -127,7 +148,7 @@ fun SettingsScreen(
                 selectedIndex = ControlMode.entries.indexOf(controlMode),
                 onSelect = { index ->
                     val target = ControlMode.entries[index]
-                    if (target == ControlMode.VOICE && !voiceEnabled) pendingVoice = true
+                    if (target == ControlMode.VOICE && !voiceRunning) pendingVoice = true
                     else vm.setControlMode(target)
                 },
             )
@@ -136,9 +157,11 @@ fun SettingsScreen(
         SectionCard(icon = Icons.Filled.Mic, title = "语音识别") {
             ToggleRow(
                 "语音识别总开关",
-                "默认关闭；开启才会启动麦克风、模型与常驻通知",
-                voiceEnabled,
+                voiceStateHint,
+                voiceRunning,
             ) { enabled ->
+                // 开关反映真实运行状态：STOPPED 时显示 OFF，点开即启动。
+                // 仅在从未授权（持久值也是 false）时才弹确认，避免已记住开启的用户被重复询问。
                 if (enabled && !voiceEnabled) pendingVoice = true else vm.setVoiceEnabled(enabled)
             }
             ToggleRow("语音唤醒开关", "总开关开启后才可能生效", config.voiceWakeup.enabled) { vm.setWakeEnabled(it) }
@@ -155,6 +178,77 @@ fun SettingsScreen(
                 selectedIndex = config.sensitivity.ordinal,
                 onSelect = { vm.setSensitivity(Sensitivity.entries[it]) },
             )
+        }
+
+        SectionCard(icon = Icons.Filled.Mic, title = "零训练指令识别（Vosk）") {
+            SubLabel(
+                "识别引擎",
+                "Vosk 使用本地 Grammar 匹配用户绑定短语；未安装模型时自动回退分类头。",
+            )
+            Segment(
+                options = listOf("分类头", "Vosk"),
+                selectedIndex = config.recognition.source.ordinal,
+                onSelect = { vm.setRecognitionSource(RecognitionSource.entries[it]) },
+            )
+            ToggleRow(
+                "仅指令窗启用 Vosk",
+                "唤醒后开窗才加载识别会话，离开窗口立即取消",
+                config.recognition.asr.mode == AsrMode.COMMAND_ONLY,
+            ) {
+                vm.setAsrMode(if (it) AsrMode.COMMAND_ONLY else AsrMode.OFF)
+            }
+            Spacer(Modifier.height(Spacing.sm))
+            Text(
+                if (modelStatus.installed) {
+                    "模型已安装：${modelStatus.dirName}（${modelStatus.totalBytes / 1024 / 1024} MB）"
+                } else {
+                    "模型未安装。请下载 vosk-model-small-cn-0.22.zip 后导入；全程离线，不上传音频。"
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = if (modelStatus.installed) Muted else Warn,
+            )
+            QuietButton(text = "导入 Vosk 模型 ZIP", onClick = {
+                importVoskModel.launch(arrayOf("application/zip", "application/octet-stream"))
+            })
+            Spacer(Modifier.height(Spacing.sm))
+            SubLabel(
+                "内置自动下载",
+                "多线程分片下载、断点续传；完成后自动校验并安装，无需手动选文件。",
+            )
+            when (download.state) {
+                DownloadState.COMPLETED -> {
+                    Text("下载完成，等待安装。", style = MaterialTheme.typography.labelSmall, color = Muted)
+                    QuietButton(text = "安装已下载模型", onClick = vm::installDownloadedModel)
+                    QuietButton(text = "重新下载", onClick = vm::startModelDownload)
+                }
+                DownloadState.PAUSED -> {
+                    DownloadProgressView(download)
+                    Row {
+                        QuietButton(text = "继续下载", onClick = vm::resumeModelDownload)
+                        QuietButton(text = "取消下载", onClick = vm::cancelModelDownload)
+                    }
+                }
+                DownloadState.FAILED -> {
+                    Text(
+                        "下载失败：${download.message}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Warn,
+                    )
+                    DownloadProgressView(download)
+                    Row {
+                        QuietButton(text = "重试", onClick = vm::retryModelDownload)
+                        QuietButton(text = "取消", onClick = vm::cancelModelDownload)
+                    }
+                }
+                DownloadState.IDLE, DownloadState.CANCELLED -> {
+                    QuietButton(text = "开始自动下载模型", onClick = vm::startModelDownload)
+                }
+                else -> {
+                    DownloadProgressView(download)
+                    QuietButton(text = "暂停下载", onClick = vm::pauseModelDownload)
+                    QuietButton(text = "取消下载", onClick = vm::cancelModelDownload)
+                }
+            }
         }
 
         SectionCard(icon = Icons.Filled.NotificationsActive, title = "反馈与交互") {
@@ -239,6 +333,16 @@ fun SettingsScreen(
             Spacer(Modifier.height(Spacing.sm))
             PillChip("voice-control v0.1.0 · ${vm.modelVersion}")
         }
+        if (asrMessage != null) {
+            AlertDialog(
+                onDismissRequest = vm::dismissAsrMessage,
+                title = { Text("离线模型") },
+                text = { Text(asrMessage.orEmpty()) },
+                confirmButton = {
+                    TextButton(onClick = vm::dismissAsrMessage) { Text("知道了") }
+                },
+            )
+        }
         if (pendingVoice) {
             AlertDialog(
                 onDismissRequest = { pendingVoice = false },
@@ -257,6 +361,23 @@ fun SettingsScreen(
         }
         Spacer(Modifier.height(Spacing.sm))
     }
+}
+
+@Composable
+private fun DownloadProgressView(progress: com.aixiaohuadb.inference.vosk.DownloadProgress) {
+    val mb = 1024f * 1024f
+    Text(
+        "${progress.state.name} · ${(progress.downloadedBytes / mb).toInt()} / ${(progress.totalBytes / mb).toInt()} MB" +
+            if (progress.message.isNotBlank()) " · ${progress.message}" else "",
+        style = MaterialTheme.typography.labelSmall,
+        color = Muted,
+    )
+    Spacer(Modifier.height(4.dp))
+    LinearProgressIndicator(
+        progress = { progress.fraction },
+        modifier = Modifier.fillMaxWidth(),
+    )
+    Spacer(Modifier.height(Spacing.xs))
 }
 
 @Composable

@@ -310,6 +310,16 @@ fun MacrosScreen(
             }
         }
 
+        if (state.aliasCandidates.isNotEmpty()) {
+            Spacer(Modifier.height(Spacing.sm))
+            AliasCandidatePane(
+                candidates = state.aliasCandidates,
+                busy = state.busy,
+                onConfirm = { id, phrase -> vm.confirmAlias(id, phrase) },
+                onCancel = { id -> vm.cancelAlias(id) },
+            )
+        }
+
         state.message.takeIf { it.isNotBlank() }?.let { message ->
             Spacer(Modifier.height(Spacing.sm))
             StatusBadge(
@@ -375,6 +385,71 @@ private fun MacroHeroCard(
                     border = BorderStroke(1.dp, LineStrong),
                 ) { Text("导入宏文件", style = MaterialTheme.typography.labelSmall) }
             }
+        }
+    }
+}
+
+/**
+ * 导入红脚本后自动生成的语音指令词确认卡。
+ * 每条可编辑短语、确认生效或取消；状态来自预加载规划结果。
+ */
+@Composable
+private fun AliasCandidatePane(
+    candidates: List<com.aixiaohuadb.recognition.ScriptAlias>,
+    busy: Boolean,
+    onConfirm: (Long, String) -> Unit,
+    onCancel: (Long) -> Unit,
+) {
+    InfoCard {
+        OpsSectionLabel("语音指令词", "根据脚本名称自动生成，说出即可调用")
+        Spacer(Modifier.height(Spacing.xs))
+        candidates.forEach { alias ->
+            var text by remember(alias.macroId) {
+                mutableStateOf(alias.phrase)
+            }
+            val tone = when (alias.state) {
+                com.aixiaohuadb.recognition.AliasState.READY -> Tone.OK
+                com.aixiaohuadb.recognition.AliasState.SKIPPED_DISABLED -> Tone.WARN
+                else -> Tone.DANGER
+            }
+            Surface(shape = CardShape, color = Surface, border = BorderStroke(1.dp, Line), modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(Spacing.sm)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(alias.sourceName, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold, color = Ink, modifier = Modifier.weight(1f))
+                        StatusBadge(
+                            text = when (alias.state) {
+                                com.aixiaohuadb.recognition.AliasState.READY -> "已预加载"
+                                com.aixiaohuadb.recognition.AliasState.SKIPPED_DISABLED -> "已停用跳过"
+                                com.aixiaohuadb.recognition.AliasState.SKIPPED_CONFLICT -> "冲突跳过"
+                                com.aixiaohuadb.recognition.AliasState.SKIPPED_INVALID -> "名称无效"
+                                com.aixiaohuadb.recognition.AliasState.FAILED -> "${alias.reason}"
+                                else -> alias.state.name
+                            },
+                            tone = tone,
+                        )
+                    }
+                    if (alias.reason.isNotBlank()) {
+                        Spacer(Modifier.height(2.dp))
+                        Text(alias.reason, style = MaterialTheme.typography.labelSmall, color = Muted)
+                    }
+                    Spacer(Modifier.height(Spacing.xs))
+                    OutlinedTextField(
+                        value = text,
+                        onValueChange = { text = it },
+                        singleLine = true,
+                        label = { Text("指令词", style = MaterialTheme.typography.labelSmall) },
+                        modifier = Modifier.fillMaxWidth().height(52.dp),
+                        textStyle = MaterialTheme.typography.bodySmall,
+                        enabled = !busy,
+                    )
+                    Spacer(Modifier.height(Spacing.xs))
+                    Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                        SmallAction("确认指令词", { onConfirm(alias.macroId, text) }, enabled = !busy && text.isNotBlank())
+                        SmallAction("取消", { onCancel(alias.macroId) }, enabled = !busy)
+                    }
+                }
+            }
+            Spacer(Modifier.height(Spacing.xs))
         }
     }
 }

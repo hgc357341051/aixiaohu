@@ -1013,6 +1013,7 @@ class OverlayControlService : Service() {
             VoiceState.RECOG_OFF -> "识别关闭"
             VoiceState.LISTEN, VoiceState.VERIFY -> "监听中"
             VoiceState.CMD_WINDOW -> "指令窗"
+            VoiceState.CONTINUOUS_LISTEN -> "一直听"
             VoiceState.EXECUTE -> "执行中"
             VoiceState.COOLDOWN -> "冷却中"
             VoiceState.IDLE, VoiceState.ERROR, VoiceState.UNLOAD_WAKE -> "待机"
@@ -1331,8 +1332,10 @@ class OverlayControlService : Service() {
             this, "新宏",
             onConfirm = { name, showButton ->
                 val steps = OverlayStore.pendingMacro.value?.steps ?: emptyList()
-                if (steps.isNotEmpty()) OverlayStore.saveMacro(name, steps, enabled = showButton)
-                else OverlayStore.discardPendingMacro()
+                if (steps.isNotEmpty()) {
+                    val macroId = OverlayStore.saveMacro(name, steps, enabled = showButton)
+                    if (macroId > 0) (application as App).container.preloadNewMacro(macroId, name)
+                } else OverlayStore.discardPendingMacro()
                 closeNamingWindow()
             },
             onCancel = {

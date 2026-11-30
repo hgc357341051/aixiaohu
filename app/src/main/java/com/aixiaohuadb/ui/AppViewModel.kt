@@ -6,7 +6,8 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.aixiaohuadb.config.AppConfig
 import com.aixiaohuadb.di.AppContainer
-import com.aixiaohuadb.domain.VoiceMetrics
+import com.aixiaohuadb.domain.VoiceRuntimeSnapshot
+import com.aixiaohuadb.domain.runtimeSnapshot
 import com.aixiaohuadb.inference.api.ActionLabel
 import com.aixiaohuadb.inference.api.CommandResult
 import com.aixiaohuadb.inference.api.ControlWord
@@ -21,6 +22,8 @@ import com.aixiaohuadb.voice.VoiceLifecycleState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -36,22 +39,48 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
         val toast: String? = null,
         val showExitConfirm: Boolean = false,
         val isDemo: Boolean = true,
-        val metrics: VoiceMetrics = VoiceMetrics(),
+        /**
+         * 只放低频运行时字段（麦克风/模型/ADB）。高频识别分数不再进入主 UiState，
+         * 由调试页直接订阅 container.metrics，消除作战台等页面的无意义重组。
+         */
+        val runtime: VoiceRuntimeSnapshot = VoiceRuntimeSnapshot(),
         val voiceLifecycle: VoiceLifecycleState = VoiceLifecycleState.DISABLED,
+        /**
+         * 语音是否真正可用：以生命周期为准，而非持久开关或机态文案。
+         * 只有 RUNNING/PAUSED 才是物理资源就绪、麦克风在工作；STOPPED/DISABLED 一律视为未开启。
+         * 用于统一作战台文案/按钮/引擎徽标，消除「开关 ON 但作战台显示未开启」的割裂。
+         */
+        val voiceEffectivelyOn: Boolean = false,
+        /** 持续监听（不用每次喊唤醒词/点 3s 指令窗）是否开启。 */
+        val continuousListening: Boolean = false,
     )
 
     private val _ui = MutableStateFlow(
-        UiState(config = container.config, isDemo = container.isDemoMode, metrics = container.metrics.value),
+        UiState(
+            config = container.config,
+            isDemo = container.isDemoMode,
+            runtime = container.metrics.value.runtimeSnapshot(),
+            voiceLifecycle = container.voiceLifecycle.state.value,
+            continuousListening = container.stateMachine.isContinuousListening(),
+            voiceEffectivelyOn = run {
+                val s = container.voiceLifecycle.state.value
+                s == VoiceLifecycleState.RUNNING || s == VoiceLifecycleState.PAUSED
+            },
+        ),
     )
     val ui: StateFlow<UiState> = _ui.asStateFlow()
+
+    private fun emitFeedback(type: com.aixiaohuadb.machine.FeedbackType, text: String) {
+        container.feedbackDispatcher.dispatch(type, text) { hint ->
+            _ui.update { it.copy(toast = hint) }
+        }
+    }
 
     private val handler = container.createActionHandler { type, text ->
         addLog("${type.name} $text")
         // 三个反馈开关的真实消费：TTS/震动/浮层提示由 feedbackDispatcher 按 config 分流。
         // 浮层提示（toast）是否显示也交给它决定，关闭 feedbackOverlay 后不再遮挡游戏 HUD。
-        container.feedbackDispatcher.dispatch(type, text) { hint ->
-            _ui.update { it.copy(toast = hint) }
-        }
+        emitFeedback(type, text)
     }
 
     init {
@@ -63,7 +92,13 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
         }
         viewModelScope.launch {
             container.voiceLifecycle.state.collect { lifecycle ->
-                _ui.update { it.copy(voiceLifecycle = lifecycle) }
+                _ui.update {
+                    it.copy(
+                        voiceLifecycle = lifecycle,
+                        voiceEffectivelyOn = lifecycle == VoiceLifecycleState.RUNNING ||
+                            lifecycle == VoiceLifecycleState.PAUSED,
+                    )
+                }
             }
         }
         viewModelScope.launch(Dispatchers.Default) {
@@ -79,9 +114,16 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
                 _ui.update { it.copy(config = config, isDemo = container.isDemoMode) }
             }
         }
+        // 只把低频运行时快照合入主 UiState；高频判决分数由 DebugViewModel 直接订阅。
         viewModelScope.launch {
-            container.metrics.collect { metrics ->
-                _ui.update { it.copy(metrics = metrics) }
+            container.metrics
+                .map { it.runtimeSnapshot() }
+                .distinctUntilChanged()
+                .collect { runtime -> _ui.update { it.copy(runtime = runtime) } }
+        }
+        viewModelScope.launch {
+            container.stateMachine.continuousListening.collect { enabled ->
+                _ui.update { it.copy(continuousListening = enabled) }
             }
         }
     }
@@ -90,6 +132,18 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
         // 语音只能由设置开关 / 悬浮窗语音模式显式启动；这里仅在已运行时打开指令窗。
         if (container.voiceLifecycle.state.value != VoiceLifecycleState.RUNNING) return
         container.stateMachine.send(VoiceEvent.WakeVerified(0.92f))
+    }
+
+    /** 一直监听：执行/冷却后自动回到直接听指令态，适合王者荣耀等长时间会话。 */
+    fun startContinuousListening() {
+        val lifecycle = container.voiceLifecycle.state.value
+        if (lifecycle != VoiceLifecycleState.RUNNING && lifecycle != VoiceLifecycleState.PAUSED) return
+        container.stateMachine.send(VoiceEvent.ContinuousListeningEnabled)
+    }
+
+    /** 退出一直监听：只回到唤醒词监听，不停麦克风、不卸载模型；彻底退出仍用 requestExit。 */
+    fun exitContinuousListening() {
+        container.stateMachine.send(VoiceEvent.ContinuousListeningDisabled)
     }
 
     fun pause() = container.stateMachine.send(VoiceEvent.ControlDetected(ControlWord.C3_PAUSE, 0.95f))
@@ -117,7 +171,10 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
     fun runMacro(macroId: Long) = viewModelScope.launch {
         val result = container.executeMacro(macroId)
         addLog("MACRO $macroId ${if (result.success) "ok" else "fail"}: ${result.message}")
-        _ui.update { it.copy(toast = if (result.success) "宏执行成功" else "宏执行失败：${result.message}") }
+        // 手动回放也走统一反馈分发，确保关闭「悬浮窗反馈」后不再弹 toast 遮挡游戏。
+        val type = if (result.success) com.aixiaohuadb.machine.FeedbackType.SUCCESS
+        else com.aixiaohuadb.machine.FeedbackType.ERROR
+        emitFeedback(type, if (result.success) "宏执行成功" else "宏执行失败：${result.message}")
     }
 
     /** 调试页：直接注入流程事件，便于验证 7 态与 C1–C4 */

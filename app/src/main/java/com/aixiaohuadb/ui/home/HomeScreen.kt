@@ -42,6 +42,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.aixiaohuadb.config.RecognitionSource
 import com.aixiaohuadb.domain.macro.MacroAdapter
 import com.aixiaohuadb.exec.ExecStep
 import com.aixiaohuadb.machine.UiStateInfo
@@ -90,6 +91,8 @@ fun HomeScreen(
     onPause: () -> Unit,
     onExit: () -> Unit,
     onResume: () -> Unit,
+    onStartContinuous: () -> Unit,
+    onExitContinuous: () -> Unit,
     onRunMacro: (Long) -> Unit,
     onEditMacro: (Long) -> Unit,
     onNewMacro: () -> Unit,
@@ -101,18 +104,50 @@ fun HomeScreen(
         uiState.voiceLifecycle == VoiceLifecycleState.PAUSED
 
     val rawInfo = uiState.voiceState.ui()
-    // 执行态标题不得固定「换名刀」：UiState 无当前指令字段，统一改为中性安全文案
-    val info: UiStateInfo = if (rawInfo.key == "executing") {
-        rawInfo.copy(
+    // 语音未真正启用（STOPPED/DISABLED 等）时，机态文案里的「唤醒监听已开启」是错的：
+    // 生命周期未 RUNNING 时麦克风/模型均未加载，必须按 lifecycle 收敛文案，避免与「语音未开启」按钮矛盾。
+    val info: UiStateInfo = when {
+        !uiState.voiceEffectivelyOn -> UiStateInfo(
+            key = "off",
+            chip = "OFF",
+            stateLabel = "已关闭",
+            title = "语音未开启",
+            desc = "语音子系统未运行 · 麦克风与模型均未加载",
+            bottom = "在设置页开启语音识别总开关",
+            mode = if (uiState.voiceLifecycle == VoiceLifecycleState.STOPPED) "语音待启动" else "无语音",
+            modeDesc = if (uiState.voiceLifecycle == VoiceLifecycleState.STOPPED)
+                "已记住上次开启 · 冷启动不自动拾音，需手动启动" else "仅保留手动面板 · 麦克风不参与",
+            notif = "● 语音未开启 · 点此前往设置",
+            accentHex = "#94A3B8",
+            animated = false,
+        )
+        // 执行态标题不得固定「换名刀」：UiState 无当前指令字段，统一改为中性安全文案
+        rawInfo.key == "executing" -> rawInfo.copy(
             title = "指令执行中",
             desc = "点击序列执行中 · 具体指令以最近指令为准",
             notif = "● 执行中 · 指令序列",
         )
-    } else {
-        rawInfo
+        else -> rawInfo
     }
 
-    val adbConnected = uiState.metrics.adbConnected
+    val adbConnected = uiState.runtime.adbConnected
+    // VOSK 已加载时它是主识别引擎；后台分类头即使回退 Demo，也不该在作战台冒充主引擎。
+    val voskActive = uiState.config.recognition.source == RecognitionSource.VOSK &&
+        uiState.runtime.modelVersion.contains("vosk-cn-small")
+    // 引擎徽标反映「真正加载并生效」的引擎，必须与 voiceEffectivelyOn 同步：
+    // 语音未运行时不展示 Demo/Vosk（都未加载），避免「开关 ON 却标 Demo」的误导。
+    val engineBadge = when {
+        !uiState.voiceEffectivelyOn -> "引擎未加载"
+        voskActive -> "Vosk 中文小模型"
+        uiState.isDemo -> "Demo ${uiState.runtime.modelVersion}"
+        else -> uiState.runtime.modelVersion
+    }
+    val engineBadgeTone = when {
+        !uiState.voiceEffectivelyOn -> Tone.NEUTRAL
+        voskActive -> Tone.OK
+        uiState.isDemo -> Tone.WARN
+        else -> Tone.BRAND
+    }
     val voiceLabel = when {
         !voiceRunning -> "未开启"
         uiState.voiceLifecycle == VoiceLifecycleState.PAUSED -> "已暂停"
@@ -184,12 +219,16 @@ fun HomeScreen(
             Spacer(Modifier.height(Spacing.sm))
             Row(horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
                 StatusBadge(
-                    text = if (uiState.metrics.audioCapturing) "麦克风采集中" else "麦克风未采集",
-                    tone = if (uiState.metrics.audioCapturing) Tone.OK else Tone.NEUTRAL,
+                    text = if (uiState.runtime.audioCapturing) "麦克风采集中" else "麦克风未采集",
+                    tone = if (uiState.runtime.audioCapturing) Tone.OK else Tone.NEUTRAL,
                 )
                 StatusBadge(
-                    text = if (uiState.isDemo) "Demo ${uiState.metrics.modelVersion}" else uiState.metrics.modelVersion,
-                    tone = if (uiState.isDemo) Tone.WARN else Tone.BRAND,
+                    text = engineBadge,
+                    tone = engineBadgeTone,
+                )
+                StatusBadge(
+                    text = if (uiState.continuousListening) "一直监听中" else "3s 指令窗模式",
+                    tone = if (uiState.continuousListening) Tone.OK else Tone.NEUTRAL,
                 )
             }
 
@@ -203,7 +242,11 @@ fun HomeScreen(
                 -> PrimaryButton(text = "语音未开启 · 去设置开启", onClick = { onTab("settings") })
 
                 VoiceLifecycleState.RUNNING, VoiceLifecycleState.PAUSED ->
-                    PrimaryButton(text = "开启 3s 指令窗", onClick = onOpenWindow)
+                    if (uiState.continuousListening) {
+                        PrimaryButton(text = "退出一直监听", onClick = onExitContinuous)
+                    } else {
+                        PrimaryButton(text = "开启一直监听", onClick = onStartContinuous)
+                    }
             }
 
             Spacer(Modifier.height(Spacing.sm))
@@ -212,6 +255,14 @@ fun HomeScreen(
                 OpsTinyAction("暂停", Icons.Filled.PauseCircle, enabled = voiceRunning, onClick = onPause)
                 OpsTinyAction("退出", Icons.Filled.PowerOff, tone = Tone.DANGER, enabled = voiceRunning, onClick = onExit)
             }
+            Text(
+                if (uiState.continuousListening)
+                    "一直监听：执行与冷却后自动继续听指令，无需反复开窗；退出监听只回到唤醒词模式，彻底退出请用「退出」。"
+                else
+                    "3s 指令窗：点「指令窗」后说一次指令；长时间游戏可开启一直监听，退出监听后恢复唤醒词模式。",
+                style = MaterialTheme.typography.labelSmall,
+                color = Muted,
+            )
             if (uiState.voiceState == VoiceState.MANUAL_SILENT && voiceRunning) {
                 Spacer(Modifier.height(Spacing.sm))
                 OpsTinyAction("手动恢复语音", Icons.Filled.Mic, onClick = onResume)

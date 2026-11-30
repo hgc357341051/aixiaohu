@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.aixiaohuadb.inference.api.Delegate
@@ -33,6 +34,12 @@ class SettingsStore(private val context: Context) : com.aixiaohuadb.voice.VoiceS
         val TAU_COARSE = floatPreferencesKey("tau_coarse")
         val TAU_FINE = floatPreferencesKey("tau_fine")
         val TAU_CMD = floatPreferencesKey("tau_cmd")
+        val RECOGNITION_SOURCE = stringPreferencesKey("recognition_source")
+        val ASR_MODE = stringPreferencesKey("asr_mode")
+        val ASR_MODEL_DIR = stringPreferencesKey("asr_model_dir")
+        val ASR_MIN_SCORE = floatPreferencesKey("asr_min_score")
+        val ASR_FUZZY = booleanPreferencesKey("asr_fuzzy")
+        val ASR_MAX_EDIT_DISTANCE = intPreferencesKey("asr_max_edit_distance")
     }
 
     /** 引导完成标记；key 不存在视为未完成。null 仅用于 UI 首帧「尚未读取」哨兵。 */
@@ -74,6 +81,18 @@ class SettingsStore(private val context: Context) : com.aixiaohuadb.voice.VoiceS
                 tauFine = p[Keys.TAU_FINE] ?: defaults.decode.tauFine,
                 tauCmd = p[Keys.TAU_CMD] ?: defaults.decode.tauCmd,
             ),
+            recognition = defaults.recognition.copy(
+                source = runCatching { RecognitionSource.valueOf(p[Keys.RECOGNITION_SOURCE] ?: defaults.recognition.source.name) }
+                    .getOrDefault(defaults.recognition.source),
+                asr = defaults.recognition.asr.copy(
+                    mode = runCatching { AsrMode.valueOf(p[Keys.ASR_MODE] ?: defaults.recognition.asr.mode.name) }
+                        .getOrDefault(defaults.recognition.asr.mode),
+                    modelDirName = p[Keys.ASR_MODEL_DIR] ?: defaults.recognition.asr.modelDirName,
+                    minScore = p[Keys.ASR_MIN_SCORE] ?: defaults.recognition.asr.minScore,
+                    fuzzyEnabled = p[Keys.ASR_FUZZY] ?: defaults.recognition.asr.fuzzyEnabled,
+                    maxEditDistance = p[Keys.ASR_MAX_EDIT_DISTANCE] ?: defaults.recognition.asr.maxEditDistance,
+                ),
+            ),
         )
     }
 
@@ -86,6 +105,10 @@ class SettingsStore(private val context: Context) : com.aixiaohuadb.voice.VoiceS
     }
 
     private suspend fun put(key: Preferences.Key<Float>, value: Float) {
+        context.settingsDataStore.edit { it[key] = value }
+    }
+
+    private suspend fun put(key: Preferences.Key<Int>, value: Int) {
         context.settingsDataStore.edit { it[key] = value }
     }
 
@@ -104,4 +127,10 @@ class SettingsStore(private val context: Context) : com.aixiaohuadb.voice.VoiceS
     suspend fun setTauCoarse(value: Float) = put(Keys.TAU_COARSE, value)
     suspend fun setTauFine(value: Float) = put(Keys.TAU_FINE, value)
     suspend fun setTauCmd(value: Float) = put(Keys.TAU_CMD, value)
+    suspend fun setRecognitionSource(value: RecognitionSource) = put(Keys.RECOGNITION_SOURCE, value.name)
+    suspend fun setAsrMode(value: AsrMode) = put(Keys.ASR_MODE, value.name)
+    suspend fun setAsrModelDir(value: String) = put(Keys.ASR_MODEL_DIR, value)
+    suspend fun setAsrMinScore(value: Float) = put(Keys.ASR_MIN_SCORE, value)
+    suspend fun setAsrFuzzy(value: Boolean) = put(Keys.ASR_FUZZY, value)
+    suspend fun setAsrMaxEditDistance(value: Int) = put(Keys.ASR_MAX_EDIT_DISTANCE, value)
 }

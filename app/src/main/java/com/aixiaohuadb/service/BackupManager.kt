@@ -30,11 +30,20 @@ data class BackupImportInfo(
     val applied: Boolean = false,
 )
 
+/** 导入的单个宏及其来源名称，供红脚本语音别名预加载使用。 */
+data class ImportedMacroRef(
+    val macroId: Long,
+    val docName: String,
+    val fileName: String,
+)
+
 data class BackupOperationResult(
     val ok: Boolean,
     val message: String,
     val exports: List<BackupExportInfo> = emptyList(),
     val imports: List<BackupImportInfo> = emptyList(),
+    /** 宏级导入成功时回填；整包/失败导入为空。 */
+    val importedMacros: List<ImportedMacroRef> = emptyList(),
 )
 
 /** App 内置脚本备份业务层：导出、多文件导入、WebDAV 备份与还原。 */

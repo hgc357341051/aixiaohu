@@ -19,7 +19,7 @@ import kotlinx.coroutines.launch
 
 /** 10 个机态 + C1 真退出过渡态 + 语音物理销毁后的 DISABLED 末位态 */
 enum class VoiceState {
-    IDLE, LISTEN, VERIFY, CMD_WINDOW, EXECUTE, COOLDOWN,
+    IDLE, LISTEN, VERIFY, CMD_WINDOW, CONTINUOUS_LISTEN, EXECUTE, COOLDOWN,
     PAUSED, RECOG_OFF, MANUAL_SILENT, ERROR, UNLOAD_WAKE,
     DISABLED,
 }
@@ -40,6 +40,10 @@ sealed class VoiceEvent {
     data object CooldownElapsed : VoiceEvent()
     data object PauseTimeout : VoiceEvent()
     data object ManualResume : VoiceEvent()
+    /** 开启一直监听：直接听指令词，执行/冷却后自动复归，不再需要唤醒词或 3s 窗。 */
+    data object ContinuousListeningEnabled : VoiceEvent()
+    /** 退出一直监听：只回到唤醒词监听，不停麦克风、不卸载模型。 */
+    data object ContinuousListeningDisabled : VoiceEvent()
     data object ExitGame : VoiceEvent()
     data class Error(val cause: Throwable) : VoiceEvent()
 }
@@ -72,6 +76,15 @@ class VoiceStateMachine(
     private val _state = MutableStateFlow(VoiceState.IDLE)
     val state: StateFlow<VoiceState> = _state.asStateFlow()
 
+    /**
+     * 持续监听是叠加在语音机态上的模式开关，而不是第三个语音总开关：
+     * true 时 EXECUTE/COOLDOWN 结束会回到 CONTINUOUS_LISTEN；false 时维持原 IDLE/LISTEN 流程。
+     * 由 UI 主动开启/退出，C1/C2/游戏离开/生命周期关闭都会清除。
+     */
+    private val _continuousListening = MutableStateFlow(false)
+    val continuousListening: StateFlow<Boolean> = _continuousListening.asStateFlow()
+    fun isContinuousListening(): Boolean = _continuousListening.value
+
     private val _effects = MutableSharedFlow<SideEffect>(extraBufferCapacity = 128)
     val effects: SharedFlow<SideEffect> = _effects.asSharedFlow()
 
@@ -93,6 +106,7 @@ class VoiceStateMachine(
      */
     fun enterManualMode() = synchronized(lock) {
         timer?.cancel()
+        _continuousListening.value = false
         c1ConfirmedOnce = true
         pendingC1 = false
         _state.value = VoiceState.MANUAL_SILENT
@@ -110,6 +124,7 @@ class VoiceStateMachine(
     fun enterDisabled() = synchronized(lock) {
         timer?.cancel()
         timer = null
+        _continuousListening.value = false
         pendingC1 = false
         errorCount = 0
         c1ConfirmedOnce = false
@@ -123,6 +138,17 @@ class VoiceStateMachine(
         if (current == VoiceState.MANUAL_SILENT &&
             event !is VoiceEvent.ManualResume && event !is VoiceEvent.ExitGame
         ) {
+            return
+        }
+
+        // 模式开关在所有状态都生效（DISABLED/MANUAL_SILENT 已被上面的守卫吸收），
+        // 避免用户在 EXECUTE/COOLDOWN 点「退出一直监听」时事件被状态 handler 丢弃。
+        if (event is VoiceEvent.ContinuousListeningEnabled) {
+            enableContinuousListening()
+            return
+        }
+        if (event is VoiceEvent.ContinuousListeningDisabled) {
+            disableContinuousListening()
             return
         }
 
@@ -144,6 +170,7 @@ class VoiceStateMachine(
             VoiceState.LISTEN -> handleListen(event)
             VoiceState.VERIFY -> handleVerify(event)
             VoiceState.CMD_WINDOW -> handleWindow(event)
+            VoiceState.CONTINUOUS_LISTEN -> handleContinuousListening(event)
             VoiceState.EXECUTE -> handleExecute(event)
             VoiceState.COOLDOWN -> handleCooldown(event)
             VoiceState.PAUSED -> handlePaused(event)
@@ -208,7 +235,7 @@ class VoiceStateMachine(
             }
             VoiceEvent.CoarseHit, VoiceEvent.FineHit -> Unit
             is VoiceEvent.ControlDetected -> handleControl(event)
-            VoiceEvent.ExitGame -> transition(VoiceState.IDLE, SideEffect.StopCapture)
+            VoiceEvent.ExitGame -> exitGame()
             else -> Unit
         }
     }
@@ -220,7 +247,22 @@ class VoiceStateMachine(
             is VoiceEvent.CommandDetected -> toExecute(event)
             VoiceEvent.Rejected -> emit(SideEffect.Feedback(FeedbackType.WARN, "未识别，请再说一次"))
             VoiceEvent.CoarseHit, VoiceEvent.FineHit -> Unit
-            VoiceEvent.ExitGame -> transition(VoiceState.IDLE, SideEffect.StopCapture)
+            VoiceEvent.ExitGame -> exitGame()
+            else -> Unit
+        }
+    }
+
+    /**
+     * 一直监听态与 CMD_WINDOW 的区别：没有 3s 定时，不因一次空判决退出；
+     * 每条指令/控制词仍走同一套执行与冷却，只有用户退出或 C1/C2 才离开。
+     */
+    private fun handleContinuousListening(event: VoiceEvent) {
+        when (event) {
+            is VoiceEvent.ControlDetected -> handleControl(event)
+            is VoiceEvent.CommandDetected -> toExecute(event)
+            VoiceEvent.Rejected -> emit(SideEffect.Telemetry("asr", "continuous_unknown"))
+            is VoiceEvent.WakeVerified ->
+                emit(SideEffect.Telemetry("wake", "continuous_ignored"))
             else -> Unit
         }
     }
@@ -235,16 +277,20 @@ class VoiceStateMachine(
                 emit(SideEffect.Feedback(FeedbackType.ERROR, "执行失败，已停止后续步骤"))
                 toCooldown()
             }
-            VoiceEvent.ExitGame -> transition(VoiceState.IDLE, SideEffect.StopCapture)
+            VoiceEvent.ExitGame -> exitGame()
             else -> Unit
         }
     }
 
     private fun handleCooldown(event: VoiceEvent) {
         when (event) {
-            VoiceEvent.CooldownElapsed -> transition(VoiceState.IDLE)
-            VoiceEvent.ManualResume -> transition(VoiceState.LISTEN)
-            VoiceEvent.ExitGame -> transition(VoiceState.IDLE, SideEffect.StopCapture)
+            VoiceEvent.CooldownElapsed -> transition(
+                if (_continuousListening.value) VoiceState.CONTINUOUS_LISTEN else VoiceState.IDLE,
+            )
+            VoiceEvent.ManualResume -> transition(
+                if (_continuousListening.value) VoiceState.CONTINUOUS_LISTEN else VoiceState.LISTEN,
+            )
+            VoiceEvent.ExitGame -> exitGame()
             else -> Unit
         }
     }
@@ -252,15 +298,15 @@ class VoiceStateMachine(
     private fun handlePaused(event: VoiceEvent) {
         when (event) {
             VoiceEvent.PauseTimeout -> transition(
-                VoiceState.LISTEN,
+                if (_continuousListening.value) VoiceState.CONTINUOUS_LISTEN else VoiceState.LISTEN,
                 SideEffect.Feedback(FeedbackType.INFO, "已自动恢复识别"),
             )
             is VoiceEvent.ControlDetected -> handleControl(event)
             VoiceEvent.ManualResume -> transition(
-                VoiceState.LISTEN,
+                if (_continuousListening.value) VoiceState.CONTINUOUS_LISTEN else VoiceState.LISTEN,
                 SideEffect.Feedback(FeedbackType.INFO, "已手动恢复识别"),
             )
-            VoiceEvent.ExitGame -> transition(VoiceState.IDLE, SideEffect.StopCapture)
+            VoiceEvent.ExitGame -> exitGame()
             else -> Unit
         }
     }
@@ -276,7 +322,7 @@ class VoiceStateMachine(
             }
             is VoiceEvent.ControlDetected -> handleControl(event)
             VoiceEvent.ManualResume -> transition(VoiceState.LISTEN)
-            VoiceEvent.ExitGame -> transition(VoiceState.IDLE, SideEffect.StopCapture)
+            VoiceEvent.ExitGame -> exitGame()
             else -> Unit
         }
     }
@@ -304,7 +350,7 @@ class VoiceStateMachine(
                     SideEffect.StartCapture,
                 )
             }
-            VoiceEvent.ExitGame -> transition(VoiceState.IDLE, SideEffect.StopCapture)
+            VoiceEvent.ExitGame -> exitGame()
             else -> Unit
         }
     }
@@ -325,6 +371,8 @@ class VoiceStateMachine(
             }
             ControlWord.C2_EXIT_RECOG -> {
                 emit(SideEffect.Telemetry("control", "C2_exit_recog"))
+                // C2 是「退出识别」：持续监听必须先关掉，否则冷却后会重新进入 CONTINUOUS_LISTEN。
+                _continuousListening.value = false
                 transition(
                     VoiceState.RECOG_OFF,
                     SideEffect.Feedback(FeedbackType.WARN, "识别已关闭 · 唤醒仍开启"),
@@ -340,7 +388,7 @@ class VoiceStateMachine(
             ControlWord.C4_RESUME -> {
                 emit(SideEffect.Telemetry("control", "C4_resume"))
                 transition(
-                    VoiceState.LISTEN,
+                    if (_continuousListening.value) VoiceState.CONTINUOUS_LISTEN else VoiceState.LISTEN,
                     SideEffect.Feedback(FeedbackType.SUCCESS, "已恢复识别"),
                 )
             }
@@ -350,6 +398,7 @@ class VoiceStateMachine(
     /** C1 真退出：卸载模型 + 停采集 + 仅手动恢复 */
     private fun performExitWake() {
         c1ConfirmedOnce = true
+        _continuousListening.value = false
         emit(SideEffect.Telemetry("control", "C1_exit_wake"))
         transition(
             VoiceState.UNLOAD_WAKE,
@@ -361,6 +410,11 @@ class VoiceStateMachine(
     }
 
     private fun openWindow() {
+        // 持续监听下唤醒词不再打开 3s 窗；否则同一句指令可能被两个窗口重复消费。
+        if (_continuousListening.value) {
+            emit(SideEffect.Telemetry("wake", "continuous_ignored"))
+            return
+        }
         emit(SideEffect.Telemetry("wake", "wake_ok"))
         transition(VoiceState.CMD_WINDOW)
     }
@@ -375,6 +429,41 @@ class VoiceStateMachine(
     }
 
     private fun toCooldown() = transition(VoiceState.COOLDOWN)
+
+    private fun enableContinuousListening() {
+        if (_continuousListening.value) return
+        _continuousListening.value = true
+        emit(SideEffect.Telemetry("continuous", "enabled"))
+        when (_state.value) {
+            VoiceState.CONTINUOUS_LISTEN -> Unit
+            // 正在执行/冷却/暂停：不打断当前流程，冷却或恢复后自动进入持续监听。
+            VoiceState.EXECUTE, VoiceState.COOLDOWN, VoiceState.PAUSED ->
+                emit(SideEffect.Feedback(FeedbackType.INFO, "一直监听已开启 · 当前流程后自动继续"))
+            else -> transition(
+                VoiceState.CONTINUOUS_LISTEN,
+                SideEffect.Feedback(FeedbackType.INFO, "一直监听已开启 · 直接说指令词"),
+            )
+        }
+    }
+
+    private fun disableContinuousListening() {
+        if (!_continuousListening.value) return
+        _continuousListening.value = false
+        emit(SideEffect.Telemetry("continuous", "disabled"))
+        if (_state.value == VoiceState.CONTINUOUS_LISTEN) {
+            transition(
+                VoiceState.LISTEN,
+                SideEffect.Feedback(FeedbackType.INFO, "已退出一直监听 · 恢复唤醒词监听"),
+            )
+        } else {
+            emit(SideEffect.Feedback(FeedbackType.INFO, "已退出一直监听 · 当前流程后恢复唤醒词监听"))
+        }
+    }
+
+    private fun exitGame() {
+        _continuousListening.value = false
+        transition(VoiceState.IDLE, SideEffect.StopCapture)
+    }
 
     private fun onError(cause: Throwable) {
         errorCount += 1

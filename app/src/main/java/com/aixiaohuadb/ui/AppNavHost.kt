@@ -98,7 +98,7 @@ fun AppNavHost(
     )
     // 宏面板与宏库共用同一独立列表 ViewModel，保证勾选、当前脚本与按键绑定状态一致。
     val macroVm: MacroLibraryViewModel = viewModel(
-        factory = SimpleVmFactory { MacroLibraryViewModel(context.applicationContext) },
+        factory = SimpleVmFactory { MacroLibraryViewModel(context.applicationContext, container) },
     )
 
     // 动态路由（home/{state}、snapshot_annotation）即使与目标图不一致也不能把 App 带崩：
@@ -210,6 +210,8 @@ fun AppNavHost(
                     onPause = vm::pause,
                     onExit = vm::requestExit,
                     onResume = vm::resume,
+                    onStartContinuous = vm::startContinuousListening,
+                    onExitContinuous = vm::exitContinuousListening,
                     onRunMacro = vm::runMacro,
                     onEditMacro = { macroId -> nav.navigate("macro_editor/$macroId") },
                     onNewMacro = startRecordingAndBackground,
@@ -257,6 +259,8 @@ fun AppNavHost(
                         if (macroId != null) {
                             OverlayStore.updateMacro(macroId, name, steps)
                             OverlayStore.setWidgetEnabled("macro:$macroId", shown)
+                            // 编辑器改名后重载预热词，使 Grammar 跟随新脚本名。
+                            container.preloadNewMacro(macroId, name)
                             nav.popBackStack()
                         }
                     },

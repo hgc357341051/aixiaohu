@@ -77,13 +77,17 @@ class FeedbackDispatcher(
 
     private fun ensureTts(): TextToSpeech? {
         tts?.let { return it }
+        // 先落字段再初始化语言：构造回调是异步的，回调里若读不到实例会丢失语言设置，
+        // 导致 TTS 用默认引擎朗读（表现为「开关有用但读不出来」）。这里用 holder 捕获实例。
+        val holder = arrayOfNulls<TextToSpeech>(1)
         val created = runCatching {
             TextToSpeech(context.applicationContext) { status ->
                 if (status == TextToSpeech.SUCCESS) {
-                    runCatching { tts?.setLanguage(Locale.CHINA) }
+                    runCatching { holder[0]?.setLanguage(Locale.CHINA) }
                 }
             }
         }.getOrNull() ?: return null
+        holder[0] = created
         tts = created
         return created
     }

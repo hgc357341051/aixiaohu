@@ -72,11 +72,15 @@ class OverlayControlViewModel(private val container: AppContainer) : ViewModel()
 
     fun removeMacro(macroId: Long) = container.removeMacroWithBinding(macroId)
 
-    fun renameMacro(macroId: Long, name: String) = OverlayStore.renameMacro(macroId, name)
+    fun renameMacro(macroId: Long, name: String) {
+        OverlayStore.renameMacro(macroId, name)
+        container.preloadNewMacro(macroId, name)
+    }
 
     fun savePendingMacro(name: String, enabled: Boolean = true) {
         val steps = OverlayStore.pendingMacro.value?.steps ?: return
-        OverlayStore.saveMacro(name, steps, enabled = enabled)
+        val macroId = OverlayStore.saveMacro(name, steps, enabled = enabled)
+        if (macroId > 0) container.preloadNewMacro(macroId, name)
     }
 
     fun discardPendingMacro() = OverlayStore.discardPendingMacro()

@@ -15,22 +15,27 @@ class ExecutorChain(private val executors: List<Executor>) : Executor {
     override fun isAvailable(): Boolean = executors.any { it.isAvailable() }
 
     override suspend fun execute(action: CommandAction): ExecResult {
-        val available = executors.filter { it.isAvailable() }
+        // 只读提示是统一兜底，不参与降级循环：否则它既在 available 里被执行一次，
+        // 又在循环末尾再执行一次，导致同一句「请手动操作」重复出现。
+        val available = executors.filter { it.isAvailable() && it !== ReadOnlyExecutor }
         val messages = mutableListOf<String>()
         for (executor in available) {
             val result = executor.execute(action)
             if (result.success) return result
             messages += "${executor.name}: ${result.message}"
             if (result.attempted) {
-                return ReadOnlyExecutor.execute(action).copy(
-                    message = "已部分执行，为避免重复点击停止自动回退，请手动确认；" +
-                        messages.joinToString("；"),
-                )
+                return readOnlyHint("已部分执行，为避免重复点击停止自动回退，请手动确认；", messages)
             }
         }
-        val readonly = ReadOnlyExecutor.execute(action)
-        return readonly.copy(
-            message = "${messages.joinToString("；")}；${readonly.message}".trimStart('；'),
-        )
+        return readOnlyHint("", messages)
+    }
+
+    /** 兜底只读提示只生成一次，附加上游失败原因但不重复自身文案。 */
+    private suspend fun readOnlyHint(prefix: String, messages: List<String>): ExecResult {
+        val base = ReadOnlyExecutor.execute(CommandAction(-1, "", emptyList()))
+        val detail = listOf(prefix, messages.joinToString("；"), base.message)
+            .filter { it.isNotBlank() }
+            .joinToString("；")
+        return base.copy(message = detail)
     }
 }

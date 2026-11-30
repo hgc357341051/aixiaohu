@@ -33,6 +33,16 @@ class ExecutorChainTest {
 
     private val action = CommandAction(1, "test", listOf(ExecStep.Tap(10, 10)))
 
+    private fun countOccurrences(text: String, token: String): Int {
+        var count = 0
+        var idx = text.indexOf(token)
+        while (idx >= 0) {
+            count++
+            idx = text.indexOf(token, idx + token.length)
+        }
+        return count
+    }
+
     @Test
     fun `第一条失败且未派发时降级到第二条`() = runBlocking {
         val calls = mutableListOf<String>()
@@ -88,5 +98,36 @@ class ExecutorChainTest {
         assertFalse(result.success)
         assertTrue(result.message.contains("adb"))
         assertTrue(result.message.contains("a11y"))
+    }
+
+    @Test
+    fun `无可用执行链路时只读提示只出现一次`() = runBlocking {
+        val calls = mutableListOf<String>()
+        val chain = ExecutorChain(
+            listOf(
+                Fake("adb", available = false, result = ExecResult(false, "未连接"), calls = calls),
+                Fake("a11y", available = false, result = ExecResult(false, "无障碍未开启"), calls = calls),
+                ReadOnlyExecutor,
+            ),
+        )
+        val result = chain.execute(action)
+        assertFalse(result.success)
+        val hint = "当前无可用执行链路，请手动操作"
+        assertEquals(1, countOccurrences(result.message, hint))
+    }
+
+    @Test
+    fun `链内显式包含只读执行器也不会重复提示`() = runBlocking {
+        val calls = mutableListOf<String>()
+        val chain = ExecutorChain(
+            listOf(
+                Fake("adb", result = ExecResult(false, "未连接"), calls = calls),
+                ReadOnlyExecutor,
+            ),
+        )
+        val result = chain.execute(action)
+        assertFalse(result.success)
+        val hint = "当前无可用执行链路，请手动操作"
+        assertEquals(1, countOccurrences(result.message, hint))
     }
 }

@@ -31,6 +31,11 @@ fun VoiceState.ui(): UiStateInfo = when (this) {
         "倒计时 3s", "语音模式", "3s 指令窗 · VAD 定位 · 控制头优先",
         "● 指令窗开启 · 请说已绑定的说法", "#5EEAD4", true,
     )
+    VoiceState.CONTINUOUS_LISTEN -> UiStateInfo(
+        "continuous", "ALWAYS ON", "一直监听", "直接说指令词", "执行与冷却后自动继续听 · 无需反复唤醒",
+        "点「退出一直监听」恢复唤醒词模式", "语音模式", "持续指令识别 · 控制词优先 · 长时间会话注意耗电发热",
+        "● 一直监听中 · 直接说指令词", "#34D399", true,
+    )
     VoiceState.EXECUTE -> UiStateInfo(
         "executing", "EXEC", "执行中", "宏执行中", "用户宏回放中 · 声纹复核通过",
         "点击序列执行中 · 冷却 1.5s", "语音模式", "状态门控通过 · 无障碍/ADB 执行",

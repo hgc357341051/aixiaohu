@@ -39,6 +39,8 @@ interface VoicePipeline {
     fun start(scope: CoroutineScope)
     fun stop()
     fun reset()
+    /** 立即取消一次性识别会话（暂停、关语音、C1 真退出必须调用）。 */
+    fun cancelRecognitionSession() = Unit
 }
 
 /** 麦克风采集边界；close 释放物理资源后可重新 start，dispose 为进程级销毁 */
@@ -169,6 +171,7 @@ class VoiceLifecycleController(
 
     suspend fun pause() = mutex.withLock {
         if (_state.value != VoiceLifecycleState.RUNNING) return@withLock
+        pipeline.cancelRecognitionSession()
         stateMachine.send(VoiceEvent.ControlDetected(ControlWord.C3_PAUSE, 1f))
         setState(VoiceLifecycleState.PAUSED)
         onTelemetry("voice", "pause")
@@ -222,6 +225,7 @@ class VoiceLifecycleController(
      */
     private suspend fun rollback(previous: VoiceLifecycleState, failure: Throwable) {
         onTelemetry("voice", "enable_failed_${failure::class.simpleName}")
+        pipeline.cancelRecognitionSession()
         pipeline.stop()
         audioCapture.stop()
         audioCapture.close()
@@ -253,6 +257,7 @@ class VoiceLifecycleController(
         cancelExecution()
         setState(VoiceLifecycleState.DESTROYING)
         stateMachine.enterDisabled()
+        pipeline.cancelRecognitionSession()
         pipeline.stop()
         audioCapture.stop()
         audioCapture.close()
@@ -273,6 +278,7 @@ class VoiceLifecycleController(
         cancelExecution()
         setState(VoiceLifecycleState.DESTROYING)
         stateMachine.enterDisabled()
+        pipeline.cancelRecognitionSession()
         pipeline.stop()
         audioCapture.stop()
         audioCapture.close()

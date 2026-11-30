@@ -120,8 +120,9 @@ object MacroTransferManager {
         val usedIds = OverlayStore.macros.value.map { it.macroId }.toMutableSet()
         val remappedBindings = LinkedHashMap<MacroKeyTrigger, Long>()
         var importedCount = 0
+        val importedMacros = mutableListOf<ImportedMacroRef>()
 
-        validated.forEach { (_, bundle) ->
+        validated.forEach { (fileName, bundle) ->
             bundle.macros.forEach { doc ->
                 val originalId = doc.id.toLong()
                 val finalId = if (targetMacroId != null) {
@@ -146,6 +147,7 @@ object MacroTransferManager {
                 bundle.keyBindings.targets.forEach { (trigger, boundId) ->
                     if (boundId == originalId) remappedBindings[trigger] = finalId
                 }
+                importedMacros += ImportedMacroRef(finalId, doc.name, fileName)
                 importedCount++
             }
         }
@@ -160,6 +162,7 @@ object MacroTransferManager {
             ok = true,
             message = "已校验 ${validated.size} 个文件，导入 $importedCount 个宏；最终文件：$appliedName",
             imports = details,
+            importedMacros = importedMacros,
         )
     }
 

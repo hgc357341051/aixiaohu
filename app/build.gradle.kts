@@ -90,6 +90,9 @@ dependencies {
     implementation(libs.tensorflow.lite)
     implementation(libs.tensorflow.lite.gpu)
     implementation(libs.kadb)
+    // 零训练离线 ASR：Vosk + JNA 的 AAR 必须显式声明，避免 Gradle 引入桌面版 JNA jar。
+    implementation("com.alphacephei:vosk-android:0.3.75@aar")
+    implementation("net.java.dev.jna:jna:5.18.1@aar")
     // GitHub: https://github.com/XayahSuSuSu/sardine-next（sardine-android 的维护分支，OkHttp WebDAV 客户端）
     implementation("com.github.xayahsususu:sardine-next:1.0.2")
 

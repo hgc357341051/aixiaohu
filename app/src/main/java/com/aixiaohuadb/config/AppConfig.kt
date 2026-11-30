@@ -93,6 +93,7 @@ data class AppConfig(
     val voiceWakeup: WakeupConfig = WakeupConfig(),
     val exec: ExecConfig = ExecConfig(),
     val speaker: SpeakerConfig = SpeakerConfig(),
+    val recognition: RecognitionConfig = RecognitionConfig(),
     val sensitivity: Sensitivity = Sensitivity.STANDARD,
     val preferredDelegate: Delegate = Delegate.AUTO,
     val useDemoModels: Boolean = true,
