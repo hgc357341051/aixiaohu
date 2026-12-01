@@ -75,6 +75,10 @@ object OverlayStore {
     private val _initialized = MutableStateFlow(false)
     val initialized: StateFlow<Boolean> = _initialized.asStateFlow()
 
+    /** 异步读取失败：空宏列表不代表「真的没有宏」，冷启动别名重派生必须跳过。 */
+    private val _restoreFailed = MutableStateFlow(false)
+    val restoreFailed: StateFlow<Boolean> = _restoreFailed.asStateFlow()
+
     /**
      * 模式变更副作用钩子：由 App 注入 container.applyControlMode。
      * [fromRestore] 为 true 表示冷启动数据恢复，只收敛内存状态；
@@ -97,7 +101,10 @@ object OverlayStore {
         scope.launch {
             try {
                 val prefs = runCatching { appContext!!.overlayStoreDataStore.data.first() }.getOrNull()
-                    ?: return@launch
+                if (prefs == null) {
+                    _restoreFailed.value = true
+                    return@launch
+                }
                 runCatching {
                     prefs[KEY_WIDGETS]?.let { OverlayCodec.decodeWidgets(it) }?.let { _widgets.value = it }
                     prefs[KEY_BALL]?.let { OverlayCodec.decodeBall(it) }?.let { _ball.value = it }
@@ -110,6 +117,7 @@ object OverlayStore {
                     // 任意模式恢复只收敛内存状态；fromRestore=true 保证冷启动不启动服务/语音
                     notifyModeApplied(restored, true)
                 }.onFailure {
+                    _restoreFailed.value = true
                     Diagnostics.record("overlay", "restore_failed", it.message?.take(80).orEmpty())
                 }
             } finally {
