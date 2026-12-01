@@ -32,7 +32,9 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.suspendCancellableCoroutine
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.coroutines.resume
 import kotlin.math.abs
 import kotlin.math.hypot
 
@@ -186,13 +188,18 @@ class AccessibilityRecorder(
 
     private fun handleGesture(gesture: RecordedGesture) {
         if (!running || paused) return
-        // 注入回灌：只转发给游戏，不记成步骤。绝不能在这里把手势丢掉——
-        // 窗口 flag 更新是异步的，回灌落到录制层时若被吞，游戏就收不到这次点击。
-        if (gesture.isEcho) {
-            lastUpAtMs = gesture.upAtMs
-            forward(gesture)
-            return
-        }
+        // 注入回灌是 dispatchGesture 的回声，对应的真实手势早已记录并转发过。
+        // 必须整条丢弃：不记步骤、不更新 lastUpAtMs、更不再转发。
+        // 再转发会形成「注入→回灌→再注入」无限循环，占满 forwardMutex、
+        // 反复切换 NOT_TOUCHABLE，使用户真实点击全部排队 → 游戏完全无响应；
+        // 回灌一旦越过窄时间窗还会被当成新步骤记录 → 步数自行增长。
+        // DOWN 时已打 isEcho 标记；这里再按抬手数据兜底判定一次，防止漏标回灌仍被计步。
+        val firstSample = gesture.primarySamples.firstOrNull()
+        val isEcho = gesture.isEcho ||
+            (firstSample != null && forwarding.shouldSuppressEcho(
+                firstSample.x, firstSample.y, gesture.downAtMs,
+            ))
+        if (isEcho) return
 
         // 启动后 350ms 的窗口只用于"不把点新建宏本身录成一步"，
         // 但手势必须照常转发给游戏 —— 否则这段时间的点击被吞、游戏没反应。
@@ -296,37 +303,37 @@ class AccessibilityRecorder(
             }
         }
 
-        // 必须在 launch 之前同步置位：注入手势可能早于窗口 flag 更新到达录制层。
-        forwarding.begin()
+        // 指纹先登记，begin/end 必须成对放在同一协程的锁内：
+        // 若 begin 在 launch 外而协程未执行，depth 会泄漏，后续手势全被误判为回灌。
+        // 回灌 DOWN 判定依赖指纹先于注入到达，故指纹登记保持同步。
+        forwarding.noteFingerprints(fingerprints, SystemClock.uptimeMillis())
         scope.launch {
             forwardMutex.withLock {
-                // 注入期间暂停/恢复也要串行：togglePause 若在锁外改 NOT_TOUCHABLE，
-                // 飞行中的注入手势会被重新可触摸的录制层吃回自己身上。
-                setTouchable(false)
-                // 指纹时间以真正拿到派发锁、窗口已切 NOT_TOUCHABLE 的时刻为准。
-                // begin() 到这里之间可能排队等待上一次转发，不能拿排队时间当回灌窗口。
-                // 回灌的再转发不再登记指纹，否则会级联产生新指纹误伤后续真实点击。
-                if (!gesture.isEcho) {
-                    forwarding.noteFingerprints(fingerprints, SystemClock.uptimeMillis())
-                }
+                forwarding.begin()
                 try {
-                    // 必须给回调兜底：dispatchGesture 被接受但系统不回调时，
-                    // 录制层会永久停在 NOT_TOUCHABLE，表现为"录制中但完全点不动"。
-                    val dispatched = withTimeoutOrNull(duration.toLong() + TOUCH_RESTORE_SLACK_MS) {
+                    setTouchable(false)
+                    // updateViewLayout 是异步的，必须等窗口 flag 生效再注入，
+                    // 否则注入手势会被仍可触摸的录制层吃回，游戏收不到这次点击。
+                    awaitLayout()
+                    withTimeoutOrNull(duration.toLong() + TOUCH_RESTORE_SLACK_MS) {
                         service.multiGesture(pointers, duration)
                     }
-                    if (dispatched == false) {
-                        // 调度被拒：明确提示，不再静默丢弃
-                        Log.w("AccessibilityRecorder", "multiGesture rejected")
-                    }
                 } finally {
-                    // 暂停期间不能恢复成可触摸，否则透传会被打断
+                    // 无条件恢复触摸：被拒绝/超时/取消都不能让录制层永久停在
+                    // NOT_TOUCHABLE，否则表现为"录制中但完全点不动"。
                     setTouchable(!paused)
-                    // updateViewLayout 是异步的：恢复可触摸后回灌可能才到达，
-                    // 指纹至少要保留到这段窗口结束，否则会产生重复步骤。
-                    if (!paused) delay(ECHO_WINDOW_MS)
                     forwarding.end()
                 }
+            }
+        }
+    }
+
+    /** 等待 updateViewLayout 的 flag 生效，避免注入被自己的录制层吃回。 */
+    private suspend fun awaitLayout() = withContext(Dispatchers.Main.immediate) {
+        val view = overlay ?: return@withContext
+        withTimeoutOrNull(120L) {
+            suspendCancellableCoroutine<Unit> { cont ->
+                view.post { if (cont.isActive) cont.resume(Unit) }
             }
         }
     }

@@ -1,5 +1,6 @@
 package com.aixiaohuadb.service
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -70,11 +71,14 @@ class NoGameTouchCaptureLayerTest {
     }
 
     @Test
-    fun `回灌只跳过记录不得在DOWN阶段吞掉点击`() {
+    fun `回灌整条丢弃不得再转发也不得计步`() {
         val recorder = read("src/main/java/com/aixiaohuadb/service/recorder/AccessibilityRecorder.kt")
         assertTrue("回灌必须带标记流转到 handleGesture", recorder.contains("isEcho = isEchoGesture"))
-        assertTrue("回灌只转发不记录", recorder.contains("if (gesture.isEcho) {"))
-        assertFalse("DOWN 阶段不得直接吞掉回灌", recorder.contains("if (echoSuppressed) return true"))
+        assertTrue("回灌判定后必须整条丢弃", recorder.contains("if (isEcho) return"))
+        // handleGesture 的回灌分支只允许 return；转发只允许出现在真实手势分支末尾一次。
+        assertEquals(1, recorder.split("forward(gesture)").size - 1)
+        assertTrue("注入前必须等待窗口 flag 生效", recorder.contains("awaitLayout()"))
+        assertTrue("begin/end 必须成对在协程锁内", recorder.contains("forwardMutex.withLock {\n                forwarding.begin()"))
     }
 
     @Test
