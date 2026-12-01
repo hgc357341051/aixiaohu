@@ -39,7 +39,33 @@ class ForwardingGuardTest {
         )
 
         assertTrue(guard.shouldSuppressEcho(104f, 203f, 1_050L))
-        assertTrue(guard.shouldSuppressEcho(96f, 196f, 950L))
+        // 派发之前的 DOWN 是用户真实操作，不能当回灌吞掉
+        assertFalse(guard.shouldSuppressEcho(96f, 196f, 950L))
+    }
+
+    @Test
+    fun `派发前更早的真实点击不被判定为回灌`() {
+        val guard = ForwardingGuard(echoWindowMs = 80L, coordTolerancePx = 20f)
+        guard.begin()
+        guard.noteFingerprints(
+            listOf(GestureFingerprint(500f, 500f, 0L)),
+            atMs = 10_000L,
+        )
+        // 上一次点击在派发前按下，绝不能被误判为回灌，否则游戏收不到这次点击
+        assertFalse(guard.shouldSuppressEcho(500f, 500f, 9_950L))
+        assertTrue(guard.shouldSuppressEcho(500f, 500f, 10_040L))
+    }
+
+    @Test
+    fun `同一位置间隔超过回灌窗口的连点不被判定为回灌`() {
+        val guard = ForwardingGuard(echoWindowMs = 80L, coordTolerancePx = 20f)
+        guard.begin()
+        guard.noteFingerprints(
+            listOf(GestureFingerprint(500f, 500f, 0L)),
+            atMs = 1_000L,
+        )
+        // 游戏中连续点同一技能：第二次 DOWN 必须放行
+        assertFalse(guard.shouldSuppressEcho(500f, 500f, 1_110L))
     }
 
     @Test

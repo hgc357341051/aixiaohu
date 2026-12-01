@@ -70,6 +70,14 @@ class NoGameTouchCaptureLayerTest {
     }
 
     @Test
+    fun `回灌只跳过记录不得在DOWN阶段吞掉点击`() {
+        val recorder = read("src/main/java/com/aixiaohuadb/service/recorder/AccessibilityRecorder.kt")
+        assertTrue("回灌必须带标记流转到 handleGesture", recorder.contains("isEcho = isEchoGesture"))
+        assertTrue("回灌只转发不记录", recorder.contains("if (gesture.isEcho) {"))
+        assertFalse("DOWN 阶段不得直接吞掉回灌", recorder.contains("if (echoSuppressed) return true"))
+    }
+
+    @Test
     fun `宏回放默认走 ADB 而不是无障碍`() {
         val container = read("src/main/java/com/aixiaohuadb/di/AppContainer.kt")
         val adbIndex = container.indexOf("AdbInputExecutor(")
