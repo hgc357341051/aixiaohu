@@ -155,6 +155,33 @@ class AliasPreloadPlannerTest {
     }
 
     @Test
+    fun `generated alias falls back to candidate phrase when source name is unnormalizable`() {
+        // sourceName 过短无法归一化时，必须回退复用已有 phrase，不能把指令词清空。
+        val result = AliasPreloadPlanner.plan(
+            PreloadInput(
+                candidates = listOf(AliasCandidate(1L, "x", "手动保留词", AliasOrigin.GENERATED)),
+                enabled = mapOf(1L to true),
+                occupiedSlots = emptySet(),
+            ),
+        )
+        assertEquals(AliasState.READY, result.first().state)
+        assertEquals("手动保留词", result.first().phrase)
+    }
+
+    @Test
+    fun `generated alias with blank fallback phrase is skipped invalid`() {
+        val result = AliasPreloadPlanner.plan(
+            PreloadInput(
+                candidates = listOf(AliasCandidate(1L, "x", "", AliasOrigin.GENERATED)),
+                enabled = mapOf(1L to true),
+                occupiedSlots = emptySet(),
+            ),
+        )
+        assertEquals(AliasState.SKIPPED_INVALID, result.first().state)
+        assertEquals(-1, result.first().slot)
+    }
+
+    @Test
     fun `disabled macro alias becomes skipped and loses slot`() {
         val old = ScriptAlias(1L, "换名刀2", "换名刀2", AliasOrigin.GENERATED, AliasState.READY, slot = 0)
         val result = AliasPreloadPlanner.plan(
