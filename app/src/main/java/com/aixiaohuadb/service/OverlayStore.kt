@@ -119,9 +119,10 @@ object OverlayStore {
                     Diagnostics.record("overlay", "restore_failed", it.message?.take(80).orEmpty())
                 }
             } finally {
-                // DataStore 异常或数据为空都算初始化结束，保活同步不得永久等待
-                _initialized.value = true
+                // 数据先写、就绪信号最后发布：initialized 的 collector 被唤醒后
+                // 读到的 restoreSucceeded 必须已是最终值，避免冷启动重派生被保守跳过。
                 _restoreSucceeded.value = ok
+                _initialized.value = true
             }
         }
     }
