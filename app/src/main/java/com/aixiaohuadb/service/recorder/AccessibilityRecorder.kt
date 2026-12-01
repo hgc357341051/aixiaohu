@@ -788,12 +788,13 @@ internal class ForwardingGuard(
             while (iterator.hasNext()) {
                 val fingerprint = iterator.next()
                 val elapsed = eventTimeMs - fingerprint.atMs
-                // 回灌 DOWN 只可能发生在 multiGesture 派发之后，elapsed 为负说明这是
-                // 派发前的真实手势（UP 后才轮到转发），必须放行，否则同一位置连点会被吞。
-                if (elapsed !in 0L..echoWindowMs) {
+                // 只清理真正过期的指纹。eventTime 早于派发时刻（elapsed<0）说明这是
+                // 派发前的真实点击，放行即可，绝不能顺手删掉指纹，否则真回灌会漏判。
+                if (elapsed > echoWindowMs) {
                     iterator.remove()
                     continue
                 }
+                if (elapsed < 0L) continue
                 if (abs(x - fingerprint.x) <= coordTolerancePx &&
                     abs(y - fingerprint.y) <= coordTolerancePx
                 ) {
