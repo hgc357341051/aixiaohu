@@ -9,13 +9,10 @@ import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -30,22 +27,9 @@ class ScriptAliasStore(context: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val key = stringPreferencesKey("aliases_v1")
 
-    /** DataStore 首次读取完成（成功或失败都置 true），冷启动重派生必须等待。 */
-    private val _initialized = MutableStateFlow(false)
-    val initialized: StateFlow<Boolean> = _initialized.asStateFlow()
-
-    /** DataStore 读取失败：此时快照为空不能当作「真的没有别名」，冷启动重派生需跳过。 */
-    private val _restoreFailed = MutableStateFlow(false)
-    val restoreFailed: StateFlow<Boolean> = _restoreFailed.asStateFlow()
-
     val aliases: StateFlow<List<ScriptAlias>> =
         appContext.scriptAliasDataStore.data
             .map { prefs -> prefs[key]?.let(ScriptAliasCodec::decode).orEmpty() }
-            .catch {
-                _restoreFailed.value = true
-                emit(emptyList())
-            }
-            .onEach { _initialized.value = true }
             .stateIn(scope, SharingStarted.Eagerly, emptyList())
 
     val readyAliases: StateFlow<List<ScriptAlias>> =
@@ -79,6 +63,11 @@ class ScriptAliasStore(context: Context) {
 
     /** 同步读取内存快照，供帧热路径构建 Grammar 使用。 */
     fun snapshot(): List<ScriptAlias> = aliases.value
+
+    /** 异步读取已落盘的别名；冷启动等写路径不能用可能仍为空的内存快照。 */
+    suspend fun loadedAliases(): List<ScriptAlias> =
+        appContext.scriptAliasDataStore.data.first()
+            .let { it[key]?.let(ScriptAliasCodec::decode).orEmpty() }
 
     fun enqueueAsync(list: List<ScriptAlias>) {
         scope.launch { replaceAll(list) }

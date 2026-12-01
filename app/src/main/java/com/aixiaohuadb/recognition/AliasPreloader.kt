@@ -1,7 +1,6 @@
 package com.aixiaohuadb.recognition
 
 import com.aixiaohuadb.macro.MacroBindingStore
-import com.aixiaohuadb.macro.VoiceMacroBinding
 import com.aixiaohuadb.service.MacroConfig
 import com.aixiaohuadb.service.OverlayStore
 
@@ -18,7 +17,7 @@ class AliasPreloader(
 ) {
     /** 对导入产出的候选执行预加载，返回最终别名状态。 */
     suspend fun preload(candidates: List<AliasCandidate>): List<ScriptAlias> {
-        val previous = aliasStore.snapshot()
+        val previous = aliasStore.loadedAliases()
         val planned = planWithPrevious(candidates, previous)
         apply(planned, previous)
         return planned
@@ -37,7 +36,7 @@ class AliasPreloader(
      * 不会进入 Grammar。
      */
     suspend fun preloadNewMacro(macroId: Long, name: String): List<ScriptAlias> {
-        val previous = aliasStore.snapshot()
+        val previous = aliasStore.loadedAliases()
         // 已有别名原样保留（含用户编辑过的 phrase/origin），排除与新宏 id 相同的旧记录。
         val existing = previous
             .filterNot { it.macroId == macroId }
@@ -61,7 +60,7 @@ class AliasPreloader(
      * 整体 replaceAll 保证每个宏只有一条别名，不重复、无残留绑定。
      */
     suspend fun revalidate(): List<ScriptAlias> {
-        val previous = aliasStore.snapshot()
+        val previous = aliasStore.loadedAliases()
         if (previous.isEmpty()) return previous
         val candidates = revalidateCandidates(previous, macrosProvider())
         val planned = planWithPrevious(candidates, previous)
@@ -81,7 +80,7 @@ class AliasPreloader(
     suspend fun syncMacroEnabled(macroId: Long, enabled: Boolean): ScriptAlias? {
         val macro = macrosProvider().firstOrNull { it.macroId == macroId }
             ?: return null
-        val previous = aliasStore.snapshot()
+        val previous = aliasStore.loadedAliases()
         val candidates = previous.map { alias ->
             when {
                 alias.macroId == macroId && alias.origin == AliasOrigin.GENERATED ->
@@ -103,7 +102,7 @@ class AliasPreloader(
 
     /** 用户取消某个别名：删除记录并释放槽位。 */
     suspend fun cancel(macroId: Long) {
-        val previous = aliasStore.snapshot()
+        val previous = aliasStore.loadedAliases()
         previous.firstOrNull { it.macroId == macroId }?.let { old ->
             if (old.slot >= 0) bindingStore.unbind(old.slot)
         }
@@ -112,7 +111,7 @@ class AliasPreloader(
 
     /** 用户编辑指令词后重新预加载；编辑过的别名标记为 USER 来源。 */
     suspend fun confirm(macroId: Long, editedPhrase: String): ScriptAlias? {
-        val previous = aliasStore.snapshot()
+        val previous = aliasStore.loadedAliases()
         val target = previous.firstOrNull { it.macroId == macroId } ?: return null
         val candidate = AliasCandidate(
             macroId = macroId,
@@ -134,7 +133,7 @@ class AliasPreloader(
         val enabled = macrosProvider().associate { it.macroId to it.enabled }
         // 旧别名占用的槽位由 previous 逻辑重新申领，避免被算作「用户手动占用」。
         val aliasSlots = previous.filter { it.slot >= 0 }.map { it.slot }.toSet()
-        val occupied = bindingStore.bindings.value
+        val occupied = bindingStore.loadedBindings()
             .map { it.slot }
             .filterNot { it in aliasSlots }
             .toSet()

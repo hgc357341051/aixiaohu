@@ -13,14 +13,10 @@ import com.aixiaohuadb.service.OverlayStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -85,22 +81,9 @@ class MacroBindingStore(context: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val key = stringPreferencesKey("bindings_v1")
 
-    /** DataStore 首次读取完成（成功或失败都置 true），冷启动重派生必须等待。 */
-    private val _initialized = MutableStateFlow(false)
-    val initialized: StateFlow<Boolean> = _initialized.asStateFlow()
-
-    /** DataStore 读取失败：快照为空不能当作「真的没有绑定」，冷启动重派生需跳过。 */
-    private val _restoreFailed = MutableStateFlow(false)
-    val restoreFailed: StateFlow<Boolean> = _restoreFailed.asStateFlow()
-
     val bindings: StateFlow<List<VoiceMacroBinding>> =
         appContext.macroBindingDataStore.data
             .map { prefs -> prefs[key]?.let(MacroBindingCodec::decode).orEmpty() }
-            .catch {
-                _restoreFailed.value = true
-                emit(emptyList())
-            }
-            .onEach { _initialized.value = true }
             .stateIn(scope, SharingStarted.Eagerly, emptyList())
 
     suspend fun bind(slot: Int, macroId: Long, phrase: String) {
@@ -121,6 +104,11 @@ class MacroBindingStore(context: Context) {
             )
         }
     }
+
+    /** 异步读取已落盘的绑定；冷启动等写路径不能用可能仍为空的内存快照。 */
+    suspend fun loadedBindings(): List<VoiceMacroBinding> =
+        appContext.macroBindingDataStore.data.first()
+            .let { it[key]?.let(MacroBindingCodec::decode).orEmpty() }
 
     suspend fun macroIdFor(slot: Int): Long? = bindingForSlot(slot)?.macroId
 

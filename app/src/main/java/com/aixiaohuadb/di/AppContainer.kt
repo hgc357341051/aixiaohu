@@ -366,18 +366,16 @@ class AppContainer(private val context: Context) {
         scope.launch {
             adbClient.status.collect { updateRuntimeMetrics() }
         }
-        // 冷启动时别名/绑定/宏列表都经 DataStore 异步恢复，必须等三者首次读取完成再重派生。
-        // 任一恢复失败都不能把「空快照」当成「真的没有数据」，否则会误判停用并 unbind 全部槽位。
+        // 冷启动先等 OverlayStore 恢复结束；别名/绑定已在 AliasPreloader 内 suspend 直读持久化。
+        // 恢复失败或超时都不能做 destructive revalidate，否则空宏列表会误判全停用并 unbind。
         // 复用 revalidateAliases() 内的 aliasSyncMutex，避免与其它别名同步入口并发 replaceAll。
         scope.launch {
-            OverlayStore.initialized.first { it }
-            scriptAliasStore.initialized.first { it }
-            macroBindingStore.initialized.first { it }
-            if (shouldSkipColdAliasRevalidate(
-                    OverlayStore.restoreFailed.value,
-                    scriptAliasStore.restoreFailed.value,
-                    macroBindingStore.restoreFailed.value,
-                )) {
+            val initialized = runCatching {
+                withTimeout(COLD_ALIAS_RESTORE_TIMEOUT_MS) {
+                    OverlayStore.initialized.first { it }
+                }
+            }.getOrDefault(false)
+            if (!shouldColdRevalidate(initialized, OverlayStore.restoreSucceeded.value)) {
                 telemetry.event("alias", "cold_revalidate_skipped_restore_failed")
                 return@launch
             }
@@ -580,12 +578,13 @@ class AppContainer(private val context: Context) {
     )
 
     companion object {
-        /** 纯判定：任一数据源恢复失败，冷启动重派生必须跳过。 */
-        internal fun shouldSkipColdAliasRevalidate(
-            overlayFailed: Boolean,
-            aliasFailed: Boolean,
-            bindingFailed: Boolean,
-        ): Boolean = overlayFailed || aliasFailed || bindingFailed
+        internal const val COLD_ALIAS_RESTORE_TIMEOUT_MS = 5_000L
+
+        /** 纯判定：只有 OverlayStore 恢复结束且成功，才允许冷启动重派生。 */
+        internal fun shouldColdRevalidate(
+            initialized: Boolean,
+            restoreSucceeded: Boolean,
+        ): Boolean = initialized && restoreSucceeded
     }
 
     fun close() {
