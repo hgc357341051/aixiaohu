@@ -48,8 +48,10 @@ object AliasPreloadPlanner {
         }
 
         input.candidates.distinctBy { it.macroId }.forEach { candidate ->
-            val phrase = candidate.phrase.ifBlank {
-                AliasNameNormalizer.normalize(candidate.sourceName).orEmpty()
+            val phrase = when (candidate.origin) {
+                AliasOrigin.GENERATED ->
+                    AliasNameNormalizer.normalize(candidate.sourceName).orEmpty().ifBlank { candidate.phrase }
+                AliasOrigin.USER -> candidate.phrase
             }
             val alias = ScriptAlias(
                 macroId = candidate.macroId,

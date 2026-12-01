@@ -63,16 +63,7 @@ class AliasPreloader(
     suspend fun revalidate(): List<ScriptAlias> {
         val previous = aliasStore.snapshot()
         if (previous.isEmpty()) return previous
-        val macros = macrosProvider().associateBy { it.macroId }
-        val candidates = previous.map { alias ->
-            val macro = macros[alias.macroId]
-            when {
-                alias.origin == AliasOrigin.GENERATED && macro != null ->
-                    AliasCandidate(alias.macroId, macro.name, macro.name, AliasOrigin.GENERATED)
-                else ->
-                    AliasCandidate(alias.macroId, alias.sourceName, alias.phrase, alias.origin)
-            }
-        }
+        val candidates = revalidateCandidates(previous, macrosProvider())
         val planned = planWithPrevious(candidates, previous)
         apply(planned, previous)
         return planned
@@ -94,14 +85,16 @@ class AliasPreloader(
         val candidates = previous.map { alias ->
             when {
                 alias.macroId == macroId && alias.origin == AliasOrigin.GENERATED ->
-                    AliasCandidate(macroId, macro.name, macro.name, AliasOrigin.GENERATED)
+                    candidateFrom(macroId, macro.name, null)
+                        ?: AliasCandidate(alias.macroId, alias.sourceName, alias.phrase, alias.origin)
                 alias.macroId == macroId -> AliasCandidate(macroId, macro.name, alias.phrase, alias.origin)
                 else -> AliasCandidate(alias.macroId, alias.sourceName, alias.phrase, alias.origin)
             }
         }.toMutableList()
         // 若该宏此前没有别名记录（例如关闭状态创建），开启时补一条候选，保证「加入预载词汇」。
         if (candidates.none { it.macroId == macroId }) {
-            candidates += AliasCandidate(macroId, macro.name, macro.name, AliasOrigin.GENERATED)
+            candidates += candidateFrom(macroId, macro.name, null)
+                ?: AliasCandidate(macroId, macro.name, macro.name, AliasOrigin.GENERATED)
         }
         val planned = planWithPrevious(candidates, previous)
         apply(planned, previous)
@@ -177,6 +170,26 @@ class AliasPreloader(
     }
 
     companion object {
+        /**
+         * 从当前宏名重算 revalidate 候选（纯函数）：
+         * GENERATED 走统一 normalizer，USER 保留原 sourceName/phrase。
+         */
+        internal fun revalidateCandidates(
+            previous: List<ScriptAlias>,
+            macros: List<MacroConfig>,
+        ): List<AliasCandidate> {
+            val byId = macros.associateBy { it.macroId }
+            return previous.map { alias ->
+                val macro = byId[alias.macroId]
+                when {
+                    alias.origin == AliasOrigin.GENERATED && macro != null ->
+                        candidateFrom(alias.macroId, macro.name, null)
+                            ?: AliasCandidate(alias.macroId, alias.sourceName, alias.phrase, alias.origin)
+                    else -> AliasCandidate(alias.macroId, alias.sourceName, alias.phrase, alias.origin)
+                }
+            }
+        }
+
         /** 从红脚本文档名/文件名构造候选；文档名优先。 */
         fun candidateFrom(macroId: Long, docName: String, fileName: String?): AliasCandidate? {
             val phrase = AliasNameNormalizer.suggest(docName, fileName ?: "")

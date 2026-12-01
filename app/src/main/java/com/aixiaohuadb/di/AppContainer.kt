@@ -65,6 +65,7 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -364,6 +365,12 @@ class AppContainer(private val context: Context) {
         }
         scope.launch {
             adbClient.status.collect { updateRuntimeMetrics() }
+        }
+        // 冷启动时别名先于宏列表恢复，必须等 OverlayStore 恢复完成再按当前宏名重派生。
+        // 复用 revalidateAliases() 内的 aliasSyncMutex，避免与其它别名同步入口并发 replaceAll。
+        scope.launch {
+            com.aixiaohuadb.service.OverlayStore.initialized.first { it }
+            revalidateAliases()
         }
     }
 

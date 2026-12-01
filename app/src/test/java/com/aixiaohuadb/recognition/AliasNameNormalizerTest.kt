@@ -48,6 +48,12 @@ class AliasNameNormalizerTest {
     }
 
     @Test
+    fun `keeps fullwidth inline number and distinct script suffix`() {
+        assertEquals("换名刀2", AliasNameNormalizer.normalize("换名刀２"))
+        assertEquals("换复活甲1", AliasNameNormalizer.normalize("换复活甲1"))
+    }
+
+    @Test
     fun `still strips copy number after separator`() {
         // 带明确分隔符的才是副本序号噪声
         assertEquals("换名刀", AliasNameNormalizer.normalize("换名刀 2"))

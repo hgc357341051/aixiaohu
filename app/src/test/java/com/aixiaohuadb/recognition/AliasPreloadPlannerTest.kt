@@ -97,7 +97,10 @@ class AliasPreloadPlannerTest {
         val userAlias = ScriptAlias(3L, "Red2Script", "换名刀", AliasOrigin.USER, AliasState.READY, slot = 1)
         val result = AliasPreloadPlanner.plan(
             PreloadInput(
-                candidates = listOf(candidate(2L, "换名刀2"), candidate(3L, "换名刀", AliasOrigin.USER)),
+                candidates = listOf(
+                    AliasCandidate(2L, "换名刀2", "换名刀", AliasOrigin.GENERATED),
+                    AliasCandidate(3L, "Red2Script", "换名刀", AliasOrigin.USER),
+                ),
                 enabled = mapOf(2L to true, 3L to true),
                 occupiedSlots = emptySet(),
                 previous = listOf(stale, userAlias),
@@ -106,9 +109,49 @@ class AliasPreloadPlannerTest {
         val regenerated = result.first { it.macroId == 2L }
         assertEquals(AliasState.READY, regenerated.state)
         assertEquals("换名刀2", regenerated.phrase)
-        assertEquals(AliasState.READY, result.first { it.macroId == 3L }.state)
+        val preservedUser = result.first { it.macroId == 3L }
+        assertEquals(AliasState.READY, preservedUser.state)
+        assertEquals("换名刀", preservedUser.phrase)
+        assertEquals(1, preservedUser.slot)
         // 两条短语不同，不再冲突
         assertEquals(2, result.count { it.state == AliasState.READY })
+    }
+
+    @Test
+    fun `generated candidate rederives stale phrase but keeps previous slot`() {
+        val old = ScriptAlias(1L, "换名刀2", "换名刀", AliasOrigin.GENERATED, AliasState.SKIPPED_CONFLICT, slot = 5)
+        val ready = ScriptAlias(2L, "换复活甲１", "换复活甲", AliasOrigin.GENERATED, AliasState.READY, slot = 7)
+        val result = AliasPreloadPlanner.plan(
+            PreloadInput(
+                candidates = listOf(
+                    AliasCandidate(1L, "换名刀2", "换名刀", AliasOrigin.GENERATED),
+                    AliasCandidate(2L, "换复活甲１", "换复活甲", AliasOrigin.GENERATED),
+                ),
+                enabled = mapOf(1L to true, 2L to true),
+                occupiedSlots = emptySet(),
+                previous = listOf(old, ready),
+            ),
+        )
+        val regenerated = result.first { it.macroId == 1L }
+        assertEquals(AliasState.READY, regenerated.state)
+        assertEquals("换名刀2", regenerated.phrase)
+        assertEquals(5, regenerated.slot)
+        val fullwidth = result.first { it.macroId == 2L }
+        assertEquals("换复活甲1", fullwidth.phrase)
+        assertEquals(7, fullwidth.slot)
+    }
+
+    @Test
+    fun `user phrase is never overwritten by source name`() {
+        val result = AliasPreloadPlanner.plan(
+            PreloadInput(
+                candidates = listOf(AliasCandidate(1L, "换名刀2", "我的专属口令", AliasOrigin.USER)),
+                enabled = mapOf(1L to true),
+                occupiedSlots = emptySet(),
+            ),
+        )
+        assertEquals(AliasState.READY, result.first().state)
+        assertEquals("我的专属口令", result.first().phrase)
     }
 
     @Test
