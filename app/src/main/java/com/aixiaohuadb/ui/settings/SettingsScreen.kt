@@ -27,7 +27,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.modifier.Modifier
+import androidx.compose.ui.modifier.*
 import androidx.compose.ui.unit.dp
 import com.aixiaohuadb.BuildConfig
 import com.aixiaohuadb.config.AsrMode

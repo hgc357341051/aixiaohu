@@ -7,7 +7,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.ui.modifier.Modifier
+import androidx.compose.ui.modifier.*
 import com.aixiaohuadb.di.AppContainer
 import com.aixiaohuadb.playback.PlaybackPolicy
 import com.aixiaohuadb.ui.common.QuietButton

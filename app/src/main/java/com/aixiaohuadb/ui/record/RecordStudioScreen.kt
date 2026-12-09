@@ -14,7 +14,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.modifier.Modifier
+import androidx.compose.ui.modifier.*
 import com.aixiaohuadb.di.AppContainer
 import com.aixiaohuadb.recordstudio.RecordPhase
 import com.aixiaohuadb.service.OverlayStore
