@@ -310,7 +310,7 @@ fun SettingsScreen(
                 modifier = Modifier.padding(top = Spacing.sm),
             )
             Spacer(Modifier.height(Spacing.sm))
-            QuietButton(text = "录制工作室", onClick = onRecordStudio)
+            QuietButton(text = "录制（唯一会话）", onClick = onRecordStudio)
             Spacer(Modifier.height(Spacing.sm))
             QuietButton(text = "脚本备份 / 还原（导出、批量导入、WebDAV）", onClick = onBackup)
             if (BuildConfig.DEBUG_PAGE_VISIBLE) {

@@ -1056,19 +1056,14 @@ class OverlayControlService : Service() {
     private fun isRecording(): Boolean = adbRecording || accessibilityRecorder != null
 
     private fun startRecordingSmart() {
-        // 玩家误触保护：录制中再点"录制"不应悄悄清空已录步骤。
-        if (isRecording()) {
+        // 破坏性重构：面板「开始录制」并入唯一 RecordSession（与 Orb「录」同事）。
+        if (isRecording() || (application as App).container.recordStudio.isBusy()) {
             Toast.makeText(this, "正在录制中，请先完成或取消", Toast.LENGTH_SHORT).show()
             return
         }
-        val client = (application as App).container.adbClient
-        if (client.status.value.phase == AdbPhase.CONNECTED) {
-            Log.d("OverlayControl", "smart record: ADB connected, try getevent first")
-            startAdbRecording(fallbackOnFailure = true)
-        } else {
-            Log.d("OverlayControl", "smart record: ADB not connected, use accessibility")
-            startRecording()
-        }
+        closePanel()
+        stopAllRecording()
+        (application as App).container.startRecordFromHud()
     }
 
     /**

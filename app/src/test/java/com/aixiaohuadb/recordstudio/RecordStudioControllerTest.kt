@@ -9,6 +9,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -23,47 +24,43 @@ class RecordStudioControllerTest {
     }
 
     @Test
-    fun arm_countdown_capture_review_transitions() = runBlocking {
-        val controller = RecordStudioController(
+    fun start_countdown_capture_review_transitions() = runBlocking {
+        val session = RecordSession(
             sessionFactory = { listener ->
                 FakeCaptureSession(listener).also { fake = it }
             },
             countdownSeconds = 1,
         )
 
-        controller.arm()
-        assertEquals(RecordPhase.Arm, controller.phase.value)
-
-        controller.startCountdown(scope)
-        assertEquals(RecordPhase.Countdown, controller.phase.value)
+        assertTrue(session.start(scope))
+        assertEquals(RecordPhase.Countdown, session.phase.value)
 
         delay(1_100)
-        assertEquals(RecordPhase.Capture, controller.phase.value)
+        assertEquals(RecordPhase.Capture, session.phase.value)
 
         fake!!.recordStepForTest(MacroStep.Tap(x = 0.5f, y = 0.5f))
-        controller.stopCapture()
-        assertEquals(RecordPhase.Review, controller.phase.value)
-        assertEquals(1, controller.draft.value.steps.size)
+        session.stopCapture()
+        assertEquals(RecordPhase.Review, session.phase.value)
+        assertEquals(1, session.draft.value.steps.size)
 
-        val steps = controller.commit("测试宏", "测试短语")
+        val steps = session.commit("测试宏", "测试短语")
         assertTrue(steps.isNotEmpty())
-        assertEquals(RecordPhase.Arm, controller.phase.value)
+        assertEquals(1, session.lastCommittedSteps.size)
+        assertEquals(RecordPhase.Arm, session.phase.value)
     }
 
     @Test
-    fun countdown_without_manual_arm_still_starts_capture() = runBlocking {
-        val controller = RecordStudioController(
+    fun busy_rejects_second_start() = runBlocking {
+        val session = RecordSession(
             sessionFactory = { listener ->
                 FakeCaptureSession(listener).also { fake = it }
             },
-            countdownSeconds = 1,
+            countdownSeconds = 2,
         )
-        // 默认就在 Arm，直接倒计时（修「卡在 Countdown」）
-        controller.startCountdown(scope)
-        delay(1_100)
-        assertEquals(RecordPhase.Capture, controller.phase.value)
-        fake!!.recordStepForTest(MacroStep.Tap(x = 0.2f, y = 0.3f))
-        controller.stopCapture()
-        assertEquals(1, controller.draft.value.steps.size)
+        assertTrue(session.start(scope))
+        assertTrue(session.isBusy())
+        assertFalse(session.start(scope))
+        session.discard()
+        assertFalse(session.isBusy())
     }
 }

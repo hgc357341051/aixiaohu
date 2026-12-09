@@ -99,8 +99,6 @@ fun OverlayControlScreen(
     val voiceEnabled by vm.voiceEnabled.collectAsState()
     val bindings by vm.bindings.collectAsState()
     var pendingVoice by remember { mutableStateOf(false) }
-    var bindingSlot by remember { mutableIntStateOf(0) }
-    var bindingPhrase by remember { mutableStateOf("") }
 
     ScreenFrame(
         title = "链路与悬浮",
@@ -392,73 +390,27 @@ fun OverlayControlScreen(
         }
 
         Spacer(Modifier.height(Spacing.sm))
-        SectionCard(icon = Icons.Filled.AddCircle, title = "语音指令绑定") {
+        SectionCard(icon = Icons.Filled.AddCircle, title = "语音说法") {
             Text(
-                "内置固定指令已删除。把识别槽位绑定到你录制的宏；槽位 15 为拒识槽不可绑定。",
+                "产品层已废除 14 槽。请到「宏」Tab 为每条宏设置说法（phrase → macroId）。" +
+                    "游戏内用 Orb「录」走唯一录制会话，不再使用面板内开始录制。",
                 style = MaterialTheme.typography.labelSmall,
                 color = Muted,
             )
-            Spacer(Modifier.height(Spacing.sm))
-            OutlinedTextField(
-                value = bindingPhrase,
-                onValueChange = { bindingPhrase = it },
-                label = { Text("说法提示，如：换装连招") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Spacer(Modifier.height(Spacing.sm))
-            Text("槽位 $bindingSlot", style = MaterialTheme.typography.labelSmall, color = Muted)
-            Slider(
-                value = bindingSlot.toFloat(),
-                onValueChange = { bindingSlot = it.toInt().coerceIn(0, 13) },
-                valueRange = 0f..13f,
-                steps = 12,
-            )
-            Spacer(Modifier.height(Spacing.sm))
-            if (macros.isEmpty()) {
-                Text("请先录制并保存一个宏", style = MaterialTheme.typography.bodySmall, color = Muted)
-            } else {
-                macros.forEach { macro ->
-                    TextButton(onClick = {
-                        vm.bind(bindingSlot, macro.macroId, bindingPhrase.ifBlank { macro.name })
-                    }) {
-                        Text("绑定槽位 $bindingSlot → ${macro.name}")
-                    }
-                }
-            }
-            bindings.forEach { b ->
-                // 槽位绑定的是 macroId，对应悬浮按钮固定 id 为 "macro:{macroId}"。
-                // 语音用户按槽位思考，在这里直接给显隐入口，不必去"已创建"列表里找同名按钮。
-                val boundWidget = widgets.firstOrNull { it.id == "macro:${b.macroId}" }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(modifier = Modifier.weight(1f)) {
+            if (bindings.isNotEmpty()) {
+                Spacer(Modifier.height(Spacing.sm))
+                Text("遗留绑定（迁移中，可解绑）：", style = MaterialTheme.typography.labelSmall, color = Muted)
+                bindings.forEach { b ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            "槽位 ${b.slot + 1} · ${b.phrase} · 宏 ${b.macroId}",
+                            "${b.phrase} → 宏 ${b.macroId}",
                             style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.weight(1f),
                         )
-                        if (boundWidget == null) {
-                            Text("按钮不存在", style = MaterialTheme.typography.labelSmall, color = Danger)
-                        }
+                        TextButton(onClick = { vm.unbind(b.slot) }) { Text("解绑", color = Danger) }
                     }
-                    if (boundWidget != null) {
-                        TextButton(onClick = {
-                            vm.setWidgetEnabled(boundWidget.id, !boundWidget.enabled)
-                        }) {
-                            Text(
-                                if (boundWidget.enabled) "按钮显示中" else "按钮已隐藏",
-                                color = if (boundWidget.enabled) Brand else Muted,
-                            )
-                        }
-                    }
-                    TextButton(onClick = { vm.unbind(b.slot) }) { Text("解绑", color = Danger) }
                 }
             }
-            Text(
-                "录制自定义宏：进游戏后单击悬浮球展开面板 → 开始录制；录制中点「暂停」可让触摸透传给游戏。",
-                style = MaterialTheme.typography.labelSmall,
-                color = Muted,
-                modifier = Modifier.padding(top = Spacing.xs),
-            )
         }
         Spacer(Modifier.height(Spacing.sm))
     }

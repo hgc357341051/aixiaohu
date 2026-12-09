@@ -16,7 +16,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.aixiaohuadb.di.AppContainer
-import com.aixiaohuadb.hud.ControlOrbService
 import com.aixiaohuadb.inference.vosk.VoskModelStatus
 import com.aixiaohuadb.ui.common.PrimaryButton
 import com.aixiaohuadb.ui.common.QuietButton
@@ -73,7 +72,17 @@ fun HomeReadyScreen(
             Spacer(Modifier.height(Spacing.sm))
             QuietButton(
                 text = "显示游戏内 Orb",
-                onClick = { ControlOrbService.start(context.applicationContext) },
+                onClick = {
+                    com.aixiaohuadb.hud.HudHostService.start(context.applicationContext)
+                    val ids = container.macroFavorites.ids.value
+                    val labels = ids.map { id ->
+                        com.aixiaohuadb.service.OverlayStore.macros.value
+                            .firstOrNull { it.macroId == id }?.name.orEmpty()
+                    }
+                    com.aixiaohuadb.hud.HudHostService.setFavorites(
+                        context.applicationContext, ids, labels,
+                    )
+                },
             )
         }
     }

@@ -19,7 +19,12 @@ import com.aixiaohuadb.playback.NotDispatchedException
 import com.aixiaohuadb.playback.PlaybackPolicy
 import com.aixiaohuadb.playback.PlaybackRouter
 import com.aixiaohuadb.playback.StepExecutor
-import com.aixiaohuadb.recordstudio.RecordStudioController
+import com.aixiaohuadb.recordstudio.RecordSession
+import com.aixiaohuadb.macro.MacroRepository
+import com.aixiaohuadb.hud.HudHostService
+import com.aixiaohuadb.ui.MainActivity
+import com.aixiaohuadb.ui.record.bringStudioToFront
+import android.content.Intent
 import com.aixiaohuadb.audio.AudioCapture
 import com.aixiaohuadb.audio.FeatureExtractor
 import com.aixiaohuadb.audio.FrontEnd
@@ -63,7 +68,6 @@ import com.aixiaohuadb.recognition.ScriptAliasStore
 import com.aixiaohuadb.monitor.Telemetry
 import com.aixiaohuadb.service.ControlMode
 import com.aixiaohuadb.service.MacroResolver
-import com.aixiaohuadb.hud.ControlOrbService
 import com.aixiaohuadb.hud.HudAction
 import com.aixiaohuadb.service.OverlayControlService
 import com.aixiaohuadb.service.OverlayStore
@@ -141,10 +145,10 @@ class AppContainer(private val context: Context) {
      * 虽然 MacroBindingStore.resolve 不会误执行，但用户无法重新绑定该槽位。
      */
     val macroFavorites = MacroFavoritesStore(context)
+    val macroRepository = MacroRepository(macroFavorites)
 
     fun removeMacroWithBinding(macroId: Long) {
-        OverlayStore.removeMacro(macroId)
-        macroFavorites.remove(macroId)
+        macroRepository.delete(macroId)
         scope.launch {
             macroBindingStore.bindings.value
                 .filter { it.macroId == macroId }
@@ -298,13 +302,22 @@ class AppContainer(private val context: Context) {
         privilegedAvailable = { privilegedInput.isAvailable.value },
     )
 
-    val recordStudio = RecordStudioController(
+    val recordStudio = RecordSession(
         sessionFactory = { listener ->
             com.aixiaohuadb.recordstudio.AccessibilityCaptureSession(context, listener)
         },
-    )
+    ).also { session ->
+        session.onEnteredCapture = {
+            HudHostService.setRecordingChrome(context, true)
+        }
+        session.bringToFrontHandler = {
+            HudHostService.setRecordingChrome(context, false)
+            bringStudioToFront(context)
+        }
+    }
 
     lateinit var voiceCoordinator: VoiceCoordinator
+    lateinit var voiceRuntime: com.aixiaohuadb.voice.VoiceRuntime
 
     init {
         voiceCoordinator = VoiceCoordinator(
@@ -322,6 +335,7 @@ class AppContainer(private val context: Context) {
             onStartCapture = { startCapture() },
             onStopCapture = { stopCapture() },
         )
+        voiceRuntime = com.aixiaohuadb.voice.VoiceRuntime(voiceCoordinator, voiceSessionMachine)
     }
 
     /** 语音禁用时立即翻转，两个执行器每步检查；仅语音链使用，手动回放绝不共用 */
@@ -338,27 +352,39 @@ class AppContainer(private val context: Context) {
      * 未连接时 [AdbInputExecutor.isAvailable] 为 false，自动落到无障碍手势。
      * 无障碍仍是录音/语音链路的兜底，两条链路共用同一份基准坐标映射。
      */
-    private fun buildExecutorChain(guard: ExecutionGuard): ExecutorChain = ExecutorChain(
-        listOf(
-            AdbInputExecutor(
-                client = adbClient,
-                mapper = coordinateMapper,
-                screenSizeProvider = ::screenSize,
-                isAvailableProvider = { adbClient.status.value.phase == AdbPhase.CONNECTED },
-                guard = guard,
-            ),
-            AccessibilityExecutor(
-                { VoiceAccessibilityService.instance },
-                coordinateMapper,
-                ::screenSize,
-                guard = guard,
-            ),
-            ReadOnlyExecutor,
-        ),
-    )
+    /**
+     * 回放策略驱动真实执行链（与设置页一致）：
+     * Auto = ADB→无障碍；AccessibilityOnly；PrivilegedOnly = 仅 ADB。
+     */
+    private fun buildExecutorChain(guard: ExecutionGuard): ExecutorChain {
+        val adb = AdbInputExecutor(
+            client = adbClient,
+            mapper = coordinateMapper,
+            screenSizeProvider = ::screenSize,
+            isAvailableProvider = { adbClient.status.value.phase == AdbPhase.CONNECTED },
+            guard = guard,
+        )
+        val a11y = AccessibilityExecutor(
+            { VoiceAccessibilityService.instance },
+            coordinateMapper,
+            ::screenSize,
+            guard = guard,
+        )
+        val ordered = when (_playbackPolicy.value) {
+            PlaybackPolicy.AccessibilityOnly -> listOf(a11y, ReadOnlyExecutor)
+            PlaybackPolicy.PrivilegedOnly -> listOf(adb, ReadOnlyExecutor)
+            PlaybackPolicy.Auto -> listOf(adb, a11y, ReadOnlyExecutor)
+        }
+        return ExecutorChain(ordered)
+    }
 
-    /** 语音链路：生命周期取消令牌可在 disable 时打断执行中的宏 */
-    private val executorChain = buildExecutorChain(voiceExecutionGuard)
+    /** 语音链路每次执行时按当前策略重建，避免策略变更不生效。 */
+    private val executorChain = object : com.aixiaohuadb.exec.Executor {
+        override val name: String = "执行链"
+        override fun isAvailable(): Boolean = buildExecutorChain(voiceExecutionGuard).isAvailable()
+        override suspend fun execute(action: com.aixiaohuadb.exec.CommandAction) =
+            buildExecutorChain(voiceExecutionGuard).execute(action)
+    }
 
     /** 当前显示尺寸：以 WindowManager 为准，避免后台进程资源停留在旧方向 */
     private fun screenSize(): Pair<Int, Int> = DisplaySize.current(context)
@@ -535,6 +561,17 @@ class AppContainer(private val context: Context) {
         onStateChanged = { updateRuntimeMetrics() },
     )
 
+    /** Orb「录」与宏库共用：拉起工作室并启动唯一 RecordSession。 */
+    fun startRecordFromHud() {
+        if (recordStudio.isBusy()) return
+        val intent = Intent(context, MainActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+            putExtra(OverlayControlService.EXTRA_START_ROUTE, "record_studio")
+            putExtra(EXTRA_AUTO_START_RECORD, true)
+        }
+        context.startActivity(intent)
+    }
+
     fun openListenSession() {
         scope.launch { ensureVoiceSessionReady(); voiceCoordinator.openListen() }
     }
@@ -559,19 +596,39 @@ class AppContainer(private val context: Context) {
     fun initialize() {
         voiceCoordinator.start()
         scope.launch {
-            ControlOrbService.actions.collect { action ->
+            HudHostService.actions.collect { action ->
                 when (action) {
                     HudAction.Listen -> openListenSession()
-                    HudAction.Record -> Unit // UI 路由由 Activity 侧扩展
+                    HudAction.Record -> startRecordFromHud()
                     HudAction.RunCurrent -> {
+                        if (recordStudio.isBusy()) return@collect
                         val fav = macroFavorites.ids.value.firstOrNull { id ->
                             OverlayStore.macros.value.any { it.macroId == id && it.enabled }
                         }
                         val id = fav
                             ?: OverlayStore.macros.value.firstOrNull { it.enabled }?.macroId
-                        if (id != null) executeMacro(id)
+                        if (id != null) scope.launch { executeMacro(id) }
                     }
-                    HudAction.OpenApp -> Unit
+                    HudAction.OpenApp -> {
+                        val intent = Intent(context, MainActivity::class.java).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+                        }
+                        context.startActivity(intent)
+                    }
+                    is HudAction.RunFavorite -> {
+                        if (recordStudio.isBusy()) return@collect
+                        scope.launch { executeMacro(action.macroId) }
+                    }
+                }
+            }
+        }
+        scope.launch {
+            macroFavorites.ids.collect { ids ->
+                val labels = ids.map { id ->
+                    OverlayStore.macros.value.firstOrNull { it.macroId == id }?.name.orEmpty()
+                }
+                if (HudHostService.running.value) {
+                    HudHostService.setFavorites(context, ids, labels)
                 }
             }
         }
@@ -797,6 +854,7 @@ class AppContainer(private val context: Context) {
 
     companion object {
         internal const val COLD_ALIAS_RESTORE_TIMEOUT_MS = 5_000L
+        const val EXTRA_AUTO_START_RECORD = "extra_auto_start_record"
 
         /** 纯判定：只有 OverlayStore 恢复结束且成功，才允许冷启动重派生。 */
         internal fun shouldColdRevalidate(

@@ -75,8 +75,24 @@ fun RecordStudioScreen(
         }
     }
 
+    // Orb「录」可带 auto-start；进入预备后自动开倒计时。
+    LaunchedEffect(Unit) {
+        val activity = context as? Activity ?: return@LaunchedEffect
+        val auto = activity.intent?.getBooleanExtra(
+            com.aixiaohuadb.di.AppContainer.EXTRA_AUTO_START_RECORD,
+            false,
+        ) == true
+        if (auto) {
+            activity.intent?.removeExtra(com.aixiaohuadb.di.AppContainer.EXTRA_AUTO_START_RECORD)
+            if (a11yEnabled && a11yBound && phase == RecordPhase.Arm) {
+                val dm = context.resources.displayMetrics
+                container.recordStudio.start(scope, dm.widthPixels, dm.heightPixels)
+            }
+        }
+    }
+
     ScreenFrame(
-        title = "录制工作室",
+        title = "录制",
         subtitle = "预备 → 倒计时 → 采集 → 回看 → 保存",
         showBack = true,
         onBack = {
@@ -118,8 +134,7 @@ fun RecordStudioScreen(
                                 return@PrimaryButton
                             }
                             val dm = context.resources.displayMetrics
-                            container.recordStudio.arm(dm.widthPixels, dm.heightPixels, 0)
-                            container.recordStudio.startCountdown(scope)
+                            container.recordStudio.start(scope, dm.widthPixels, dm.heightPixels)
                         },
                     )
                 }
@@ -232,16 +247,24 @@ fun RecordStudioScreen(
                     PrimaryButton(
                         text = "保存宏",
                         onClick = {
-                            val steps = container.recordStudio.commit(name, phrase)
-                            if (steps.isEmpty()) {
-                                onToast("没有可保存的步骤")
-                                return@PrimaryButton
-                            }
-                            val macroId = OverlayStore.saveMacro(
+                        val committed = container.recordStudio.commit(name, phrase)
+                        if (committed.isEmpty()) {
+                            onToast("没有可保存的步骤")
+                            return@PrimaryButton
+                        }
+                        val macroSteps = container.recordStudio.lastCommittedSteps
+                        val macroId = if (macroSteps.isNotEmpty()) {
+                            container.macroRepository.saveNew(
                                 name = name.ifBlank { "未命名宏" },
-                                steps = steps,
+                                steps = macroSteps,
                             )
-                            container.preloadNewMacro(macroId, name.ifBlank { "未命名宏" })
+                        } else {
+                            OverlayStore.saveMacro(
+                                name = name.ifBlank { "未命名宏" },
+                                steps = committed,
+                            )
+                        }
+                        container.preloadNewMacro(macroId, name.ifBlank { "未命名宏" })
                             if (phrase.isNotBlank()) {
                                 container.setVoicePhrase(macroId, phrase.trim()) { ok, msg ->
                                     if (!ok) onToast(msg)

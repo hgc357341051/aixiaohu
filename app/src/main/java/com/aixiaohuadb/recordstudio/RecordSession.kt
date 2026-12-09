@@ -10,27 +10,31 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * 录制五段：预备 → 倒计时 → 采集 → 回看 → 提交。
- * 捕获由 [sessionFactory] 提供；默认生产路径接无障碍真捕获。
+ * 唯一录制会话（App「录制」与 HudHost「录」同事）。
+ * Idle → Arming → Countdown → Capturing ⇄ Paused → Review → Idle
  */
-class RecordStudioController(
+class RecordSession(
     private val sessionFactory: (CaptureListener) -> StandardCaptureSession,
     private val countdownSeconds: Int = 3,
 ) {
     private val _draft = MutableStateFlow(RecordStudioDraft())
     val draft: StateFlow<RecordStudioDraft> = _draft.asStateFlow()
 
-    val phase: StateFlow<RecordPhase>
-        get() = _phase
     private val _phase = MutableStateFlow(RecordPhase.Arm)
+    val phase: StateFlow<RecordPhase> = _phase
+
+    /** 兼容旧名：Controller 已并入本类。 */
+    val recordStudioPhase: StateFlow<RecordPhase> get() = phase
 
     private var captureSession: StandardCaptureSession? = null
     private var countdownJob: Job? = null
+    private val starting = AtomicBoolean(false)
 
-    /** 采集结束（含胶囊「完成」）后把 App 拉回前台；由 UI 层注入。 */
     var bringToFrontHandler: (() -> Unit)? = null
+    var onEnteredCapture: (() -> Unit)? = null
 
     private val captureListener = object : CaptureListener {
         override fun onStep(step: MacroStep) {
@@ -56,22 +60,24 @@ class RecordStudioController(
         }
 
         override fun onError(message: String) {
+            starting.set(false)
             captureSession?.destroy()
             captureSession = null
-            setPhase(
-                RecordStudioDraft(
-                    phase = RecordPhase.Arm,
-                    error = message,
-                ),
-            )
+            setPhase(RecordStudioDraft(phase = RecordPhase.Arm, error = message))
             bringToFrontHandler?.invoke()
         }
+    }
+
+    fun isBusy(): Boolean {
+        val p = _phase.value
+        return p == RecordPhase.Countdown || p == RecordPhase.Capture || starting.get()
     }
 
     fun arm(screenW: Int = 0, screenH: Int = 0, rotation: Int = 0) {
         countdownJob?.cancel()
         captureSession?.destroy()
         captureSession = sessionFactory(captureListener)
+        starting.set(false)
         setPhase(
             RecordStudioDraft(
                 phase = RecordPhase.Arm,
@@ -83,12 +89,20 @@ class RecordStudioController(
     }
 
     /**
-     * 从预备进入倒计时；若尚未武装则自动武装。
-     * 倒计时结束后自动开捕获；失败则回到预备并带错误。
+     * 唯一开录入口。若尚未武装则自动武装。
+     * @return false 表示已在录制或无法启动倒计时
      */
-    fun startCountdown(scope: CoroutineScope) {
+    fun start(scope: CoroutineScope, screenW: Int = 0, screenH: Int = 0): Boolean {
+        if (isBusy()) return false
+        if (_draft.value.phase != RecordPhase.Arm) return false
+        arm(screenW, screenH)
+        return startCountdown(scope)
+    }
+
+    fun startCountdown(scope: CoroutineScope): Boolean {
         val cur = _draft.value
-        if (cur.phase != RecordPhase.Arm && cur.phase != RecordPhase.Countdown) return
+        if (cur.phase != RecordPhase.Arm && cur.phase != RecordPhase.Countdown) return false
+        if (!starting.compareAndSet(false, true)) return false
         if (captureSession == null) {
             arm(cur.screenW, cur.screenH, cur.rotation)
         }
@@ -104,15 +118,18 @@ class RecordStudioController(
             ),
         )
         countdownJob = scope.launch {
-            for (left in countdownSeconds downTo 1) {
-                _draft.value = _draft.value.copy(countdownSec = left)
-                delay(1_000)
-            }
-            _draft.value = _draft.value.copy(countdownSec = 0)
-            if (!beginCapture()) {
-                // beginCapture 已写 error 并回 Arm
+            try {
+                for (left in countdownSeconds downTo 1) {
+                    _draft.value = _draft.value.copy(countdownSec = left)
+                    delay(1_000)
+                }
+                _draft.value = _draft.value.copy(countdownSec = 0)
+                beginCapture()
+            } finally {
+                starting.set(false)
             }
         }
+        return true
     }
 
     fun beginCapture(): Boolean {
@@ -138,6 +155,7 @@ class RecordStudioController(
                 paused = false,
             ),
         )
+        onEnteredCapture?.invoke()
         return true
     }
 
@@ -155,6 +173,7 @@ class RecordStudioController(
             return
         }
         countdownJob?.cancel()
+        starting.set(false)
         val steps = captureSession?.stop().orEmpty().ifEmpty { _draft.value.steps }
         captureSession = null
         setPhase(
@@ -173,24 +192,33 @@ class RecordStudioController(
 
     fun discard() {
         countdownJob?.cancel()
+        starting.set(false)
         captureSession?.cancel()
         captureSession?.destroy()
         captureSession = null
         setPhase(RecordStudioDraft(phase = RecordPhase.Arm))
     }
 
-    /** 提交为 ExecStep 列表；成功后回到预备。 */
     fun commit(name: String, phrase: String): List<ExecStep> {
         val snapshot = _draft.value.copy(name = name, phrase = phrase, phase = RecordPhase.Commit)
         _draft.value = snapshot
         _phase.value = RecordPhase.Commit
         val exec = MacroAdapter.toExecSteps(snapshot.steps)
+        val steps = snapshot.steps
         discard()
+        lastCommittedSteps = steps
         return exec
     }
+
+    /** 最近一次提交的 MacroStep，供 MacroRepository 落盘真源。 */
+    var lastCommittedSteps: List<MacroStep> = emptyList()
+        private set
 
     private fun setPhase(draft: RecordStudioDraft) {
         _draft.value = draft
         _phase.value = draft.phase
     }
 }
+
+/** @deprecated 使用 [RecordSession]；保留类型别名减少迁移摩擦。 */
+typealias RecordStudioController = RecordSession

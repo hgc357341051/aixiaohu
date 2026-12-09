@@ -68,8 +68,13 @@
             android:foregroundServiceType="connectedDevice" />
 
         <service
-            android:name=".hud.ControlOrbService"
-            android:exported="false" />
+            android:name=".hud.HudHostService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="game_hud_orb" />
+        </service>
 
         <service
             android:name=".service.OverlayControlService"
