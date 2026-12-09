@@ -108,6 +108,8 @@ fun ScreenFrame(
     actions: @Composable RowScope.() -> Unit = {},
     activeTab: String = "",
     onTab: (String) -> Unit = {},
+    /** 首次引导 / 权限流不显示底栏，避免误跳主站。 */
+    showTabBar: Boolean = true,
     bottomBar: @Composable () -> Unit = {},
     content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -153,7 +155,9 @@ fun ScreenFrame(
             content = content,
         )
         bottomBar()
-        TabBar(activeTab = activeTab, onTab = onTab)
+        if (showTabBar) {
+            TabBar(activeTab = activeTab, onTab = onTab)
+        }
     }
 }
 

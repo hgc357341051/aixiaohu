@@ -24,7 +24,6 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Notifications
-import androidx.compose.material.icons.filled.QueryStats
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -42,17 +41,13 @@ import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
-import com.aixiaohuadb.ui.common.InfoCard
-import com.aixiaohuadb.ui.common.OpsSectionLabel
 import com.aixiaohuadb.ui.common.PrimaryButton
 import com.aixiaohuadb.ui.common.ScreenFrame
 import com.aixiaohuadb.ui.common.SecondaryButton
 import com.aixiaohuadb.ui.common.StatusBadge
 import com.aixiaohuadb.ui.common.Tone
 import com.aixiaohuadb.ui.common.WarningCard
-import com.aixiaohuadb.ui.theme.Brand
 import com.aixiaohuadb.ui.theme.Ink
-import com.aixiaohuadb.ui.theme.Line
 import com.aixiaohuadb.ui.theme.Muted
 import com.aixiaohuadb.ui.theme.Ok
 import com.aixiaohuadb.ui.theme.OkBg
@@ -62,19 +57,17 @@ import com.aixiaohuadb.ui.theme.WarnBg
 import com.aixiaohuadb.util.PermissionState
 
 /**
- * GAME OPS 权限中心：六项权限集中呈现，状态取自 [PermissionState] 单一真源。
- *
- * 分两组：
- * - 核心链路（悬浮窗 / 无障碍 / 后台运行）—— 不授予则悬浮控制与长连接不可用；
- * - 增强能力（麦克风 / 通知 / 使用情况）—— 语音与前台兜底，可按需授予。
- *
- * 返回前台自动刷新状态：系统设置页授予后回到本页即时更新，无需手动重启。
+ * 权限准备页：只列真正需要的项；首次引导隐藏底栏。
+ * 核心：悬浮窗 + 无障碍；语音：麦克风；可选：通知 / 电池白名单。
  */
 @Composable
 fun PermissionsScreen(
     onBack: () -> Unit,
     onGranted: () -> Unit,
     onManualOnly: () -> Unit,
+    /** 从设置进入时可显示底栏；首次引导流关闭。 */
+    showTabBar: Boolean = false,
+    onTab: (String) -> Unit = {},
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -84,7 +77,6 @@ fun PermissionsScreen(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) { revision++ }
 
-    // 从系统设置返回前台时刷新所有权限状态
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) revision++
@@ -93,85 +85,84 @@ fun PermissionsScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    // 读取 revision 触发重组
     revision
     val overlay = PermissionState.overlayGranted(context)
     val a11y = PermissionState.accessibilityEnabled(context)
     val battery = PermissionState.batteryOptimizationIgnored(context)
     val mic = PermissionState.micGranted(context)
     val notif = PermissionState.notificationGranted(context)
-    val usage = PermissionState.usageAccessGranted(context)
 
-    val core = listOf(overlay, a11y, battery)
-    val enhanced = listOf(mic, notif, usage)
-    val grantedCount = core.count { it } + enhanced.count { it }
-    val total = core.size + enhanced.size
+    val mustOk = overlay && a11y
+    val voiceOk = mic
 
     ScreenFrame(
-        title = "权限中心",
-        subtitle = "LINK ACCESS · 逐项授权，可随时撤回",
+        title = "\u6388\u6743\u51C6\u5907",
+        subtitle = "\u9010\u9879\u5F00\u542F\u540E\u8FD4\u56DE\u672C\u9875\u4F1A\u81EA\u52A8\u5237\u65B0",
         showBack = true,
         onBack = onBack,
-        activeTab = "",
+        showTabBar = showTabBar,
+        activeTab = if (showTabBar) "settings" else "",
+        onTab = onTab,
     ) {
-        // 概览
-        PermissionOverview(granted = grantedCount, total = total)
+        Text(
+            "\u6E38\u620F\u5185 Orb\u3001\u5F55\u5236\u4E0E\u56DE\u653E\u4F9D\u8D56\u60AC\u6D6E\u7A97\u4E0E\u65E0\u969C\u788D\u3002" +
+                "\u8BED\u97F3\u9700\u8981\u9EA6\u514B\u98CE\u3002\u5176\u4F59\u4E3A\u53EF\u9009\u3002",
+            style = MaterialTheme.typography.bodySmall,
+            color = Muted,
+        )
+        Spacer(Modifier.height(Spacing.md))
 
-        InfoCard {
-            Text(
-                "核心权限决定悬浮控制与后台链路能否工作；增强权限仅在对应模式下启用。" +
-                    "逐项点击开启后返回本页，状态会自动刷新。",
-                style = MaterialTheme.typography.bodySmall,
-                color = Muted,
-            )
-        }
-
-        OpsSectionLabel(title = "核心链路 · 必配", trailing = "${core.count { it }}/${core.size}")
-
+        Text(
+            "\u5FC5\u9700  ${if (mustOk) "2/2" else "${listOf(overlay, a11y).count { it }}/2"}",
+            style = MaterialTheme.typography.labelMedium,
+            color = if (mustOk) Ok else Warn,
+        )
         PermissionLine(
             icon = Icons.Filled.Layers,
-            title = "悬浮窗",
-            desc = "显示悬浮球与宏指令按钮；不授予则无法在游戏上操作",
+            title = "\u60AC\u6D6E\u7A97",
+            desc = "\u6E38\u620F\u5185 Orb\uFF1B\u4E0D\u6388\u4E88\u5219\u65E0\u6CD5\u5728\u5BF9\u5C40\u4E2D\u64CD\u4F5C",
             granted = overlay,
             onClick = { openSafely(context, PermissionState.overlaySettingsIntent(context)) },
         )
         PermissionLine(
             icon = Icons.Filled.AccessibilityNew,
-            title = "无障碍服务",
-            desc = "手势转发与前台跟踪；宏回放的备用执行链路",
+            title = "\u65E0\u969C\u788D\u670D\u52A1",
+            desc = "\u5F55\u5236\u8BB0\u6B65\u3001\u624B\u52BF\u8F6C\u53D1\u4E0E\u65E0\u969C\u788D\u56DE\u653E",
             granted = a11y,
             onClick = { openSafely(context, PermissionState.accessibilitySettingsIntent()) },
         )
-        PermissionLine(
-            icon = Icons.Filled.BatterySaver,
-            title = "后台运行（电池优化白名单）",
-            desc = "避免系统休眠切断 ADB 长连接与常驻通知",
-            granted = battery,
-            onClick = { openSafely(context, PermissionState.batteryOptimizationIntent(context)) },
+
+        Spacer(Modifier.height(Spacing.md))
+        Text(
+            "\u8BED\u97F3  ${if (voiceOk) "1/1" else "0/1"}",
+            style = MaterialTheme.typography.labelMedium,
+            color = if (voiceOk) Ok else Warn,
         )
-
-        Spacer(Modifier.height(Spacing.sm))
-        OpsSectionLabel(title = "增强能力 · 按需", trailing = "${enhanced.count { it }}/${enhanced.size}")
-
         PermissionLine(
             icon = Icons.Filled.Mic,
-            title = "麦克风",
-            desc = "语音唤醒与指令采集，端侧处理不上传",
+            title = "\u9EA6\u514B\u98CE",
+            desc = "\u5F00\u542C\u4E0E\u8BF4\u6CD5\u8BC6\u522B\uFF1B\u97F3\u9891\u7559\u5728\u672C\u673A",
             granted = mic,
             onClick = {
                 runtimeLauncher.launch(
                     if (Build.VERSION.SDK_INT >= 33) {
-                        arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS)
+                        arrayOf(
+                            Manifest.permission.RECORD_AUDIO,
+                            Manifest.permission.POST_NOTIFICATIONS,
+                        )
                     } else {
                         arrayOf(Manifest.permission.RECORD_AUDIO)
                     },
                 )
             },
         )
+
+        Spacer(Modifier.height(Spacing.md))
+        Text("\u53EF\u9009", style = MaterialTheme.typography.labelMedium, color = Muted)
         PermissionLine(
             icon = Icons.Filled.Notifications,
-            title = "通知 / 前台服务",
-            desc = "常驻状态通知，保持后台链路可见",
+            title = "\u901A\u77E5",
+            desc = "\u524D\u53F0\u670D\u52A1\u5E38\u9A7B\u63D0\u793A\uFF08\u5EFA\u8BAE\u5F00\u542F\uFF09",
             granted = notif,
             onClick = {
                 if (Build.VERSION.SDK_INT >= 33) {
@@ -182,58 +173,31 @@ fun PermissionsScreen(
             },
         )
         PermissionLine(
-            icon = Icons.Filled.QueryStats,
-            title = "使用情况访问",
-            desc = "前台游戏检测的兜底通道；无障碍已开启时可不授",
-            granted = usage,
-            onClick = { openSafely(context, PermissionState.usageAccessSettingsIntent()) },
+            icon = Icons.Filled.BatterySaver,
+            title = "\u7535\u6C60\u4F18\u5316\u767D\u540D\u5355",
+            desc = "\u51CF\u5C11\u7CFB\u7EDF\u51BB\u7ED3\u540E\u53F0\u8FDE\u63A5\uFF08\u53EF\u540E\u8BBE\uFF09",
+            granted = battery,
+            onClick = { openSafely(context, PermissionState.batteryOptimizationIntent(context)) },
         )
 
         Spacer(Modifier.height(Spacing.md))
-        if (!overlay || !a11y) {
-            WarningCard("悬浮窗或无障碍未授予时，悬浮球与宏指令按钮无法工作；仍可进入主界面手动查看。")
+        if (!mustOk) {
+            WarningCard(
+                "\u60AC\u6D6E\u7A97\u6216\u65E0\u969C\u788D\u672A\u5F00\u542F\u65F6\uFF0C\u6E38\u620F\u5185 Orb\u4E0E\u5F55\u5236\u4E0D\u53EF\u7528\uFF1B" +
+                    "\u4ECD\u53EF\u5148\u8FDB\u5165 App \u67E5\u770B\u5B8F\u5E93\u3002",
+            )
             Spacer(Modifier.height(Spacing.sm))
         }
-        PrimaryButton("进入主界面", onClick = onGranted)
-        Spacer(Modifier.height(Spacing.sm))
-        SecondaryButton(text = "仅手动模式进入", onClick = onManualOnly)
-    }
-}
 
-@Composable
-private fun PermissionOverview(granted: Int, total: Int) {
-    val ratio = if (total == 0) 0f else granted.toFloat() / total.toFloat()
-    InfoCard {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("权限就绪度", style = MaterialTheme.typography.titleSmall, color = Ink)
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    "$granted / $total 项已授予",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (granted == total) Ok else Warn,
-                )
-            }
-            StatusBadge(
-                text = if (granted == total) "全部就绪" else "待配置",
-                tone = if (granted == total) Tone.OK else Tone.WARN,
-                icon = if (granted == total) Icons.Filled.CheckCircle else null,
-            )
-        }
+        PrimaryButton(
+            text = if (mustOk) "\u8FDB\u5165\u9996\u9875" else "\u5148\u8FDB\u5165\uFF0C\u7A0D\u540E\u8865\u6388\u6743",
+            onClick = onGranted,
+        )
         Spacer(Modifier.height(Spacing.sm))
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(6.dp)
-                .background(Line, RoundedCornerShape(3.dp)),
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth(ratio)
-                    .height(6.dp)
-                    .background(if (granted == total) Ok else Brand, RoundedCornerShape(3.dp)),
-            )
-        }
+        SecondaryButton(
+            text = "\u4EC5\u6D4F\u89C8\uFF08\u4E0D\u5F00\u8BED\u97F3\uFF09",
+            onClick = onManualOnly,
+        )
     }
 }
 
@@ -272,7 +236,7 @@ private fun PermissionLine(
         }
         Spacer(Modifier.width(Spacing.sm))
         StatusBadge(
-            text = if (granted) "已授予" else "去开启",
+            text = if (granted) "\u5DF2\u5F00\u542F" else "\u53BB\u5F00\u542F",
             tone = if (granted) Tone.OK else Tone.WARN,
             icon = if (granted) Icons.Filled.CheckCircle else null,
         )
