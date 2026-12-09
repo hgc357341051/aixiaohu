@@ -12,7 +12,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.aixiaohuadb.di.AppContainer
@@ -50,7 +49,7 @@ fun HomeReadyScreen(
         activeTab = "home",
         onTab = onTab,
     ) {
-        SectionCard(title = "就绪检查") {
+        SectionCard(title = "就绪检�?) {
             checks.forEach { (label, ok, optional) ->
                 CheckRow(label = label, ok = ok, optional = optional)
             }
@@ -63,16 +62,16 @@ fun HomeReadyScreen(
                 color = Muted,
             )
             Spacer(Modifier.height(Spacing.sm))
-            PrimaryButton(text = "开听", onClick = onOpenListen)
+            PrimaryButton(text = "开�?, onClick = onOpenListen)
             Spacer(Modifier.height(Spacing.xs))
             QuietButton(text = "一直听", onClick = onEnableContinuous)
             Spacer(Modifier.height(Spacing.xs))
             QuietButton(text = "暂停", onClick = onPause)
             Spacer(Modifier.height(Spacing.xs))
-            QuietButton(text = "退出语音", onClick = onExitVoice)
+            QuietButton(text = "退出语�?, onClick = onExitVoice)
             Spacer(Modifier.height(Spacing.sm))
             QuietButton(
-                text = "显示游戏内 Orb",
+                text = "显示游戏�?Orb",
                 onClick = { ControlOrbService.start(context.applicationContext) },
             )
         }
@@ -87,9 +86,9 @@ private fun CheckRow(label: String, ok: Boolean, optional: Boolean) {
         else -> Warn
     }
     val suffix = when {
-        ok -> "已就绪"
-        optional -> "可选"
-        else -> "待处理"
+        ok -> "已就�?
+        optional -> "可�?
+        else -> "待处�?
     }
     Row(
         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
@@ -105,9 +104,9 @@ private fun readinessChecks(
     modelStatus: VoskModelStatus,
     privileged: Boolean,
 ): List<Triple<String, Boolean, Boolean>> = listOf(
-        Triple("悬浮窗", PermissionState.overlayGranted(context), false),
-        Triple("无障碍", PermissionState.accessibilityEnabled(context), false),
-        Triple("麦克风", PermissionState.micGranted(context), false),
+        Triple("悬浮�?, PermissionState.overlayGranted(context), false),
+        Triple("无障�?, PermissionState.accessibilityEnabled(context), false),
+        Triple("麦克�?, PermissionState.micGranted(context), false),
         Triple("ASR 模型", modelStatus.installed, false),
         Triple("特权回放", privileged, true),
     )

@@ -15,7 +15,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.lifecycle.Lifecycle
@@ -33,8 +32,8 @@ import com.aixiaohuadb.ui.theme.Muted
 import com.aixiaohuadb.ui.theme.Spacing
 
 /**
- * 异常自助修复：把权限回收、服务被杀、ADB 断开三类问题收进一个入口。
- * 每条异常都给根因说明和一个明确动作，不再让用户去多个页面猜哪里坏了。
+ * 异常自助修复：把权限回收、服务被杀、ADB 断开三类问题收进一个入口�?
+ * 每条异常都给根因说明和一个明确动作，不再让用户去多个页面猜哪里坏了�?
  */
 @Composable
 fun DiagnosticsScreen(
@@ -48,7 +47,7 @@ fun DiagnosticsScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val state by vm.ui.collectAsState()
 
-    // 从系统设置返回前台时权限可能已变化，自动复查，避免用户手动点"重新检测"。
+    // 从系统设置返回前台时权限可能已变化，自动复查，避免用户手动点"重新检�?�?
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) vm.onResume()
@@ -73,11 +72,11 @@ fun DiagnosticsScreen(
                     tone = if (issues.isEmpty()) Tone.OK else Tone.WARN,
                 )
                 Spacer(Modifier.weight(1f))
-                QuietButton(text = "重新检测", onClick = vm::refresh)
+                QuietButton(text = "重新检�?, onClick = vm::refresh)
             }
             Spacer(Modifier.height(Spacing.sm))
             Text(
-                "只检查权限被回收、服务被回收、ADB 断开三类异常；不会改动你的宏与语音绑定。",
+                "只检查权限被回收、服务被回收、ADB 断开三类异常；不会改动你的宏与语音绑定�?,
                 style = MaterialTheme.typography.labelSmall,
                 color = Muted,
             )
@@ -87,10 +86,10 @@ fun DiagnosticsScreen(
 
         if (issues.isEmpty()) {
             InfoCard {
-                Text("未发现需要处理的问题。若悬浮件或执行仍异常，可导出下方日志反馈。", style = MaterialTheme.typography.bodySmall)
+                Text("未发现需要处理的问题。若悬浮件或执行仍异常，可导出下方日志反馈�?, style = MaterialTheme.typography.bodySmall)
             }
         } else {
-            SectionTitle("需要处理")
+            SectionTitle("需要处�?)
             issues.forEach { issue ->
                 SectionCard(
                     title = issue.title,
@@ -115,22 +114,22 @@ fun DiagnosticsScreen(
         SectionTitle("状态总览")
         InfoCard {
             val s = state.snapshot
-            StatusLine("悬浮窗权限", if (s.overlayGranted) "已授予" else "被收回", s.overlayGranted)
-            StatusLine("无障碍服务", if (s.accessibilityGranted) "已开启" else "被关闭", s.accessibilityGranted)
-            StatusLine("悬浮总开关", if (s.overlayEnabled) "已开启" else "已关闭", s.overlayEnabled)
+            StatusLine("悬浮窗权�?, if (s.overlayGranted) "已授�? else "被收�?, s.overlayGranted)
+            StatusLine("无障碍服�?, if (s.accessibilityGranted) "已开�? else "被关�?, s.accessibilityGranted)
+            StatusLine("悬浮总开�?, if (s.overlayEnabled) "已开�? else "已关�?, s.overlayEnabled)
             StatusLine(
                 "悬浮服务",
-                if (s.overlayServiceRunning) "运行中" else "未运行",
+                if (s.overlayServiceRunning) "运行�? else "未运�?,
                 s.overlayServiceRunning || !s.overlayEnabled,
             )
-            StatusLine("麦克风", if (s.micGranted) "已授予" else "被收回", s.micGranted)
-            StatusLine("后台运行", if (s.batteryIgnored) "不受限" else "受限制", s.batteryIgnored)
+            StatusLine("麦克�?, if (s.micGranted) "已授�? else "被收�?, s.micGranted)
+            StatusLine("后台运行", if (s.batteryIgnored) "不受�? else "受限�?, s.batteryIgnored)
             StatusLine("语音", voiceLabel(s.voiceState), s.voiceState == "RUNNING" || s.voiceState == "PAUSED" || s.voiceState == "DISABLED")
             StatusLine("ADB", adbLabel(s.adbPhase), s.adbConnected || !s.adbDesired)
             if (s.adbEndpoint != null) StatusLine("上次端点", s.adbEndpoint, s.adbConnected)
         }
 
-        SectionTitle("最近诊断日志")
+        SectionTitle("最近诊断日�?)
         InfoCard {
             val lines = state.logs.takeLast(8).asReversed()
             if (lines.isEmpty()) {
@@ -160,21 +159,21 @@ private fun StatusLine(label: String, value: String, ok: Boolean) {
 }
 
 private fun voiceLabel(state: String): String = when (state) {
-    "RUNNING" -> "运行中"
-    "PAUSED" -> "已暂停"
-    "STARTING" -> "启动中"
-    "STOPPED" -> "已停止"
-    "DISABLED" -> "未开启"
-    else -> "不可用"
+    "RUNNING" -> "运行�?
+    "PAUSED" -> "已暂�?
+    "STARTING" -> "启动�?
+    "STOPPED" -> "已停�?
+    "DISABLED" -> "未开�?
+    else -> "不可�?
 }
 
 private fun adbLabel(phase: String): String = when (phase) {
-    "CONNECTED" -> "已连接"
+    "CONNECTED" -> "已连�?
     "PAIRED" -> "已配对未连接"
-    "NOT_READY" -> "未就绪"
-    "UNSUPPORTED" -> "系统不支持"
+    "NOT_READY" -> "未就�?
+    "UNSUPPORTED" -> "系统不支�?
     "ERROR" -> "异常"
-    else -> "未连接"
+    else -> "未连�?
 }
 
 private fun exportLogs(context: Context) {

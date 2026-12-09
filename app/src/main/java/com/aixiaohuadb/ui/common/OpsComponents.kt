@@ -31,7 +31,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -58,9 +57,9 @@ import com.aixiaohuadb.ui.theme.Surface2
 import com.aixiaohuadb.ui.theme.VioletBg
 
 /**
- * GAME OPS 任务台 / 工作台共用组件。
- * 与通用 [InfoCard]/[SectionCard] 不同，这一组直接承载设计稿里的战术语义：
- * 链路状态、任务卡、录制入口、执行链与安全区。
+ * GAME OPS 任务�?/ 工作台共用组件�?
+ * 与通用 [InfoCard]/[SectionCard] 不同，这一组直接承载设计稿里的战术语义�?
+ * 链路状态、任务卡、录制入口、执行链与安全区�?
  */
 
 @Composable
@@ -232,7 +231,7 @@ fun OpsMacroCard(
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     Icons.Filled.PlayArrow,
-                                    contentDescription = "运行宏",
+                                    contentDescription = "运行�?,
                                     tint = Brand,
                                     modifier = Modifier.size(16.dp),
                                 )
@@ -279,7 +278,7 @@ fun OpsMacroCard(
                             IconButton(onClick = onDelete, modifier = Modifier.size(26.dp)) {
                                 Icon(
                                     Icons.Filled.Delete,
-                                    contentDescription = "删除宏",
+                                    contentDescription = "删除�?,
                                     tint = Danger,
                                     modifier = Modifier.size(14.dp),
                                 )
@@ -307,13 +306,13 @@ fun OpsLinkChain() {
             Spacer(Modifier.height(Spacing.sm))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("ADB", style = MaterialTheme.typography.bodySmall, color = Ink, fontWeight = FontWeight.Bold)
-                Text(" → ", style = MaterialTheme.typography.bodySmall, color = Brand)
-                Text("无障碍", style = MaterialTheme.typography.bodySmall, color = Ink, fontWeight = FontWeight.Bold)
-                Text(" → ", style = MaterialTheme.typography.bodySmall, color = Brand)
+                Text(" �?", style = MaterialTheme.typography.bodySmall, color = Brand)
+                Text("无障�?, style = MaterialTheme.typography.bodySmall, color = Ink, fontWeight = FontWeight.Bold)
+                Text(" �?", style = MaterialTheme.typography.bodySmall, color = Brand)
                 Text("只读回执", style = MaterialTheme.typography.bodySmall, color = Ink, fontWeight = FontWeight.Bold)
             }
             Spacer(Modifier.height(Spacing.xs))
-            Text("仅前一级未派发时降级，失败原因会显示，不静默跳过。", style = MaterialTheme.typography.labelSmall, color = PanelFaint)
+            Text("仅前一级未派发时降级，失败原因会显示，不静默跳过�?, style = MaterialTheme.typography.labelSmall, color = PanelFaint)
         }
     }
 }
@@ -365,7 +364,7 @@ fun OpsSafeZone() {
     Surface(shape = CardShape, color = Panel, border = BorderStroke(1.dp, Line), modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(Spacing.md)) {
             Text(
-                "安全区 / SAFE ZONE",
+                "安全�?/ SAFE ZONE",
                 style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.2.sp),
                 color = Muted,
             )
@@ -418,7 +417,7 @@ fun OpsSafeZone() {
             }
             Spacer(Modifier.height(Spacing.sm))
             Text(
-                "顶部保留给状态栏/刘海与录制胶囊；右侧窄带放宏快捷；悬浮球固定在右下，不覆盖主要技能区。",
+                "顶部保留给状态栏/刘海与录制胶囊；右侧窄带放宏快捷；悬浮球固定在右下，不覆盖主要技能区�?,
                 style = MaterialTheme.typography.labelSmall,
                 color = PanelFaint,
             )

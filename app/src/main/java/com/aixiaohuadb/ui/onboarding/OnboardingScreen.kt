@@ -26,7 +26,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -62,19 +61,19 @@ fun OnboardingScreen(onNext: () -> Unit, onSkip: () -> Unit) {
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
-                    "VOICE CONTROL · 自用测试版",
+                    "VOICE CONTROL · 自用测试�?,
                     style = MaterialTheme.typography.labelSmall,
                     color = PanelMuted,
                 )
                 Spacer(Modifier.height(Spacing.sm))
-                Text("小胡，帮我换装", style = MaterialTheme.typography.displayMedium, color = PanelInk)
+                Text("小胡，帮我换�?, style = MaterialTheme.typography.displayMedium, color = PanelInk)
                 Text(
                     "王者荣耀保命装备语音切换 · 端侧识别",
                     style = MaterialTheme.typography.bodySmall,
                     color = PanelMuted,
                 )
                 Spacer(Modifier.height(Spacing.xl))
-                // 装饰性 hero：外圈辉光 + 内圈波纹 + 麦克风图标
+                // 装饰�?hero：外圈辉�?+ 内圈波纹 + 麦克风图�?
                 Box(contentAlignment = Alignment.Center) {
                     Box(
                         modifier = Modifier
@@ -130,25 +129,25 @@ fun OnboardingScreen(onNext: () -> Unit, onSkip: () -> Unit) {
                     FeatureLine(
                         icon = Icons.Filled.Security,
                         title = "两级唤醒 + 声纹门控",
-                        desc = "「你好小胡 / 小胡小胡」，只响应机主本人",
+                        desc = "「你好小�?/ 小胡小胡」，只响应机主本�?,
                     )
                     FeatureLine(
                         icon = Icons.Filled.Timer,
-                        title = "15 个槽位，3 秒窗口",
-                        desc = "把识别槽位绑定到你录制的宏，说法由你自定义",
+                        title = "15 个槽位，3 秒窗�?,
+                        desc = "把识别槽位绑定到你录制的宏，说法由你自定�?,
                     )
                     FeatureLine(
                         icon = Icons.Filled.PhoneAndroid,
                         title = "端侧处理，不上传",
-                        desc = "语音与声纹模板仅存本机",
+                        desc = "语音与声纹模板仅存本�?,
                     )
                 }
             }
             Spacer(Modifier.height(Spacing.md))
-            WarningCard("代操作风险提示：模拟点击可能违反游戏协议导致封号。仅限自有设备与测试账号、学习研究使用，不发布、不牟利，风险自担。")
-            PrimaryButton(text = "下一步 · 权限说明", onClick = onNext)
+            WarningCard("代操作风险提示：模拟点击可能违反游戏协议导致封号。仅限自有设备与测试账号、学习研究使用，不发布、不牟利，风险自担�?)
+            PrimaryButton(text = "下一�?· 权限说明", onClick = onNext)
             Spacer(Modifier.height(Spacing.sm))
-            SecondaryButton(text = "暂不开启 · 用无障碍模式", onClick = onSkip)
+            SecondaryButton(text = "暂不开�?· 用无障碍模式", onClick = onSkip)
         }
     }
 }

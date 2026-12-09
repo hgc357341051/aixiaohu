@@ -14,7 +14,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
 import com.aixiaohuadb.di.AppContainer
 import com.aixiaohuadb.recordstudio.RecordPhase
 import com.aixiaohuadb.service.OverlayStore
@@ -39,27 +38,27 @@ fun RecordStudioScreen(
     var phrase by remember(draft.phrase) { mutableStateOf(draft.phrase) }
 
     ScreenFrame(
-        title = "录制工作室",
-        subtitle = "M4 脚手架 · 标准捕获占位",
+        title = "录制工作�?,
+        subtitle = "M4 脚手�?· 标准捕获占位",
         showBack = true,
         onBack = onBack,
         activeTab = "panel",
         onTab = onTab,
     ) {
         SectionCard(title = "阶段") {
-            Text("当前：${phase.name}", style = MaterialTheme.typography.bodyLarge)
-            Text("已录 ${draft.steps.size} 步", color = Muted, style = MaterialTheme.typography.labelMedium)
+            Text("当前�?{phase.name}", style = MaterialTheme.typography.bodyLarge)
+            Text("已录 ${draft.steps.size} �?, color = Muted, style = MaterialTheme.typography.labelMedium)
             Spacer(Modifier.height(Spacing.sm))
             when (phase) {
                 RecordPhase.Arm -> {
                     QuietButton(text = "武装", onClick = { container.recordStudio.arm() })
                     Spacer(Modifier.height(Spacing.xs))
                     PrimaryButton(
-                        text = "开始 3 秒倒计时",
+                        text = "开�?3 秒倒计�?,
                         onClick = { container.recordStudio.startCountdown(scope) },
                     )
                 }
-                RecordPhase.Countdown -> Text("倒计时中…", color = Muted)
+                RecordPhase.Countdown -> Text("倒计时中�?, color = Muted)
                 RecordPhase.Capture -> {
                     QuietButton(text = "暂停", onClick = container.recordStudio::pauseCapture)
                     Spacer(Modifier.height(Spacing.xs))
@@ -78,7 +77,7 @@ fun RecordStudioScreen(
                         name = it
                         container.recordStudio.updateReview(it, phrase)
                     },
-                    label = { Text("宏名称") },
+                    label = { Text("宏名�?) },
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Spacer(Modifier.height(Spacing.sm))
@@ -93,7 +92,7 @@ fun RecordStudioScreen(
                 )
                 Spacer(Modifier.height(Spacing.sm))
                 PrimaryButton(
-                    text = "保存宏",
+                    text = "保存�?,
                     onClick = {
                         val steps = container.recordStudio.commit(name, phrase)
                         if (steps.isEmpty()) {

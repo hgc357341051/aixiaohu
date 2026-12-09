@@ -32,7 +32,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.aixiaohuadb.domain.macro.MacroAdapter
@@ -52,8 +51,8 @@ import com.aixiaohuadb.ui.theme.Warn
 import kotlin.math.roundToInt
 
 /**
- * 宏步骤精修：只认 MacroStep（归一化坐标），保存时再转 ExecStep。
- * 去掉悬浮球开关 / 按键标签 / 战术装腔。
+ * 宏步骤精修：只认 MacroStep（归一化坐标），保存时再转 ExecStep�?
+ * 去掉悬浮球开�?/ 按键标签 / 战术装腔�?
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -87,7 +86,7 @@ fun MacroEditorScreen(
             title = {
                 Column {
                     Text("小胡", color = Brand, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
-                    Text("编辑宏", style = MaterialTheme.typography.titleMedium)
+                    Text("编辑�?, style = MaterialTheme.typography.titleMedium)
                 }
             },
             navigationIcon = {
@@ -108,14 +107,14 @@ fun MacroEditorScreen(
             OutlinedTextField(
                 value = name,
                 onValueChange = { name = it },
-                label = { Text("宏名称") },
+                label = { Text("宏名�?) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
             Spacer(Modifier.height(Spacing.sm))
             Text(
-                "${steps.size} 步" + if (steps.size >= MacroConfig.SOFT_STEP_WARN) {
-                    " · 已超过 ${MacroConfig.SOFT_STEP_WARN} 步软提示，仍可保存"
+                "${steps.size} �? + if (steps.size >= MacroConfig.SOFT_STEP_WARN) {
+                    " · 已超�?${MacroConfig.SOFT_STEP_WARN} 步软提示，仍可保�?
                 } else {
                     ""
                 },
@@ -142,14 +141,14 @@ fun MacroEditorScreen(
 
             Spacer(Modifier.height(Spacing.md))
             PrimaryButton(text = "保存", onClick = { confirmSave = true })
-            QuietButton(text = "删除整条宏", onClick = { confirmDelete = true })
+            QuietButton(text = "删除整条�?, onClick = { confirmDelete = true })
         }
     }
 
     if (confirmSave) {
         ConfirmDialog(
-            title = "保存宏",
-            text = "将覆盖「${macro.name}」的名称与步骤。",
+            title = "保存�?,
+            text = "将覆盖�?{macro.name}」的名称与步骤�?,
             confirmLabel = "保存",
             danger = false,
             onConfirm = {
@@ -161,8 +160,8 @@ fun MacroEditorScreen(
     }
     if (confirmDelete) {
         ConfirmDialog(
-            title = "删除宏",
-            text = "确定删除「${macro.name}」？",
+            title = "删除�?,
+            text = "确定删除�?{macro.name}」？",
             confirmLabel = "删除",
             onConfirm = {
                 confirmDelete = false
@@ -174,7 +173,7 @@ fun MacroEditorScreen(
     confirmDeleteStep?.let { index ->
         ConfirmDialog(
             title = "删除步骤",
-            text = "删除第 ${index + 1} 步？",
+            text = "删除�?${index + 1} 步？",
             confirmLabel = "删除",
             onConfirm = {
                 if (index in steps.indices) steps.removeAt(index)
@@ -208,7 +207,7 @@ private fun StepCard(
                 modifier = Modifier.padding(12.dp),
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("第 ${index + 1} 步 · ${stepKind(step)}", fontWeight = FontWeight.SemiBold)
+                    Text("�?${index + 1} �?· ${stepKind(step)}", fontWeight = FontWeight.SemiBold)
                     Text(stepSummary(step), color = Muted, style = MaterialTheme.typography.bodySmall)
                 }
                 IconButton(onClick = onDelete) {
@@ -219,7 +218,7 @@ private fun StepCard(
                 Spacer(Modifier.height(8.dp))
                 when (step) {
                     is MacroStep.Tap -> {
-                        NumberField("前等待 ms", step.delayBeforeMs) {
+                        NumberField("前等�?ms", step.delayBeforeMs) {
                             onChange(step.copy(delayBeforeMs = it))
                         }
                         NumberField("时长 ms", step.durationMs.toLong()) {
@@ -229,7 +228,7 @@ private fun StepCard(
                         CoordField("Y", step.y) { onChange(step.copy(y = it)) }
                     }
                     is MacroStep.LongPress -> {
-                        NumberField("前等待 ms", step.delayBeforeMs) {
+                        NumberField("前等�?ms", step.delayBeforeMs) {
                             onChange(step.copy(delayBeforeMs = it))
                         }
                         NumberField("时长 ms", step.durationMs.toLong()) {
@@ -239,7 +238,7 @@ private fun StepCard(
                         CoordField("Y", step.y) { onChange(step.copy(y = it)) }
                     }
                     is MacroStep.Swipe -> {
-                        NumberField("前等待 ms", step.delayBeforeMs) {
+                        NumberField("前等�?ms", step.delayBeforeMs) {
                             onChange(step.copy(delayBeforeMs = it))
                         }
                         NumberField("时长 ms", step.durationMs.toLong()) {
@@ -252,7 +251,7 @@ private fun StepCard(
                         )
                     }
                     is MacroStep.Wait -> {
-                        NumberField("前等待 ms", step.delayBeforeMs) {
+                        NumberField("前等�?ms", step.delayBeforeMs) {
                             onChange(step.copy(delayBeforeMs = it))
                         }
                         NumberField("等待 ms", step.waitMs) {
@@ -309,7 +308,7 @@ private fun stepKind(step: MacroStep): String = when (step) {
 private fun stepSummary(step: MacroStep): String = when (step) {
     is MacroStep.Tap -> "前等 ${step.delayBeforeMs}ms · (${pct(step.x)}, ${pct(step.y)})"
     is MacroStep.LongPress -> "前等 ${step.delayBeforeMs}ms · (${pct(step.x)}, ${pct(step.y)}) · ${step.durationMs}ms"
-    is MacroStep.Swipe -> "前等 ${step.delayBeforeMs}ms · ${step.points.size} 点 · ${step.durationMs}ms"
+    is MacroStep.Swipe -> "前等 ${step.delayBeforeMs}ms · ${step.points.size} �?· ${step.durationMs}ms"
     is MacroStep.Wait -> "前等 ${step.delayBeforeMs}ms · 再等 ${step.waitMs}ms"
 }
 

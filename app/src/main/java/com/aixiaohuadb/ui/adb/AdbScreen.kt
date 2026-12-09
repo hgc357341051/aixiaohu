@@ -55,7 +55,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
@@ -66,7 +65,7 @@ import com.aixiaohuadb.adb.AdbPhase
 import com.aixiaohuadb.adb.CommandResult
 
 // ---------------------------------------------------------------------------
-// GAME OPS 视觉 token 统一取自 theme，避免连接页与任务台出现两套近似色。
+// GAME OPS 视觉 token 统一取自 theme，避免连接页与任务台出现两套近似色�?
 // ---------------------------------------------------------------------------
 private val OpsBg = com.aixiaohuadb.ui.theme.Bg
 private val OpsPanel = com.aixiaohuadb.ui.theme.Panel
@@ -120,11 +119,11 @@ fun AdbScreen(
             OpsStepTrack(s.status.phase)
 
             Spacer(Modifier.height(18.dp))
-            OpsSectionTitle("01", "准备设备", "系统侧设置")
+            OpsSectionTitle("01", "准备设备", "系统侧设�?)
             OpsPrepCard(vm = vm, busy = s.busy)
 
             Spacer(Modifier.height(18.dp))
-            OpsSectionTitle("02", "配对设备", "一次性，配对端口仅当场有效")
+            OpsSectionTitle("02", "配对设备", "一次性，配对端口仅当场有�?)
             OpsPairCard(
                 host = s.pairHost,
                 port = s.pairPort,
@@ -151,7 +150,7 @@ fun AdbScreen(
             )
 
             Spacer(Modifier.height(18.dp))
-            OpsSectionTitle("04", "验证与增强", "确认 shell 真的可用")
+            OpsSectionTitle("04", "验证与增�?, "确认 shell 真的可用")
             OpsVerifyCard(
                 phase = s.status.phase,
                 busy = s.busy,
@@ -202,7 +201,7 @@ fun AdbScreen(
                     Spacer(Modifier.height(8.dp))
                     Text(req.command, color = OpsInk, fontSize = 13.sp)
                     Spacer(Modifier.height(8.dp))
-                    Text("来源：${req.source.name} · 超时 ${req.timeoutMs}ms", color = OpsFaint, fontSize = 11.sp)
+                    Text("来源�?{req.source.name} · 超时 ${req.timeoutMs}ms", color = OpsFaint, fontSize = 11.sp)
                 }
             },
             confirmButton = {
@@ -270,13 +269,13 @@ private fun OpsHero(
         }
         Spacer(Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            OpsBadge("当前端点：${endpoint ?: "未连接"}", if (endpoint != null) OpsMint else OpsFaint)
-            OpsBadge("已配对：${paired ?: "无"}", OpsViolet)
-            OpsBadge("心跳：${if (heartbeatOk) "正常" else "未通过"}", if (heartbeatOk) OpsMint else OpsAmber)
+            OpsBadge("当前端点�?{endpoint ?: "未连�?}", if (endpoint != null) OpsMint else OpsFaint)
+            OpsBadge("已配对：${paired ?: "�?}", OpsViolet)
+            OpsBadge("心跳�?{if (heartbeatOk) "正常" else "未通过"}", if (heartbeatOk) OpsMint else OpsAmber)
         }
         Spacer(Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
-            OpsSecondaryButton(text = "重新检测", icon = Icons.Filled.Refresh, onClick = onRecheck)
+            OpsSecondaryButton(text = "重新检�?, icon = Icons.Filled.Refresh, onClick = onRecheck)
         }
     }
 }
@@ -334,11 +333,11 @@ private fun OpsStepTrack(phase: AdbPhase) {
 @Composable
 private fun OpsPrepCard(vm: AdbViewModel, busy: Boolean) {
     OpsCard(accent = OpsLine) {
-        OpsLead("无线调试需要 Android 11+。配对端口只在系统配对弹窗打开期间有效；连接端口在无线调试主页。")
+        OpsLead("无线调试需�?Android 11+。配对端口只在系统配对弹窗打开期间有效；连接端口在无线调试主页�?)
         Spacer(Modifier.height(8.dp))
-        OpsMiniRow("1", "开发者选项", "关于手机 → 连续点按版本号 7 次")
-        OpsMiniRow("2", "无线调试", "开发者选项 → 无线调试 → 打开开关")
-        OpsMiniRow("3", "配对设备", "点「使用配对码配对设备」，记下端口与 6 位码")
+        OpsMiniRow("1", "开发者选项", "关于手机 �?连续点按版本�?7 �?)
+        OpsMiniRow("2", "无线调试", "开发者选项 �?无线调试 �?打开开�?)
+        OpsMiniRow("3", "配对设备", "点「使用配对码配对设备」，记下端口�?6 位码")
         Spacer(Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OpsGhostButton("开发者选项", Icons.Filled.Settings, enabled = !busy, onClick = vm::openDeveloperOptions)
@@ -364,7 +363,7 @@ private fun OpsPairCard(
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OpsField(port, onPort, "配对端口", "系统弹窗显示", Modifier.weight(1f))
-            OpsField(code, onCode, "6 位配对码", "仅数字", Modifier.weight(1f))
+            OpsField(code, onCode, "6 位配对码", "仅数�?, Modifier.weight(1f))
         }
         Spacer(Modifier.height(12.dp))
         OpsPrimaryButton(text = "发起配对", icon = Icons.Filled.Security, busy = busy, onClick = onPair)
@@ -386,9 +385,9 @@ private fun OpsConnectCard(
     OpsCard(accent = OpsMint.copy(alpha = 0.5f)) {
         OpsField(host, onHost, "设备地址", "默认取本机局域网 IP")
         Spacer(Modifier.height(8.dp))
-        OpsField(port, onPort, "连接端口", "无线调试主页显示，不是配对端口")
+        OpsField(port, onPort, "连接端口", "无线调试主页显示，不是配对端�?)
         Spacer(Modifier.height(10.dp))
-        OpsBadge("当前端点：${endpoint ?: "未连接"}", if (endpoint != null) OpsMint else OpsFaint)
+        OpsBadge("当前端点�?{endpoint ?: "未连�?}", if (endpoint != null) OpsMint else OpsFaint)
         Spacer(Modifier.height(12.dp))
         OpsPrimaryButton(text = "连接设备", icon = Icons.Filled.Link, busy = busy, onClick = onConnect)
         Spacer(Modifier.height(8.dp))
@@ -410,7 +409,7 @@ private fun OpsVerifyCard(
     onStartAdbRecord: () -> Unit,
 ) {
     OpsCard(accent = OpsMint.copy(alpha = 0.5f)) {
-        OpsLead("用一个无害的 HOME 按键验证 shell；不会操作你的应用数据。验证通过后可启用 ADB 高保真录制。")
+        OpsLead("用一个无害的 HOME 按键验证 shell；不会操作你的应用数据。验证通过后可启用 ADB 高保真录制�?)
         Spacer(Modifier.height(10.dp))
         OpsSecondaryButton(text = "链路自检", icon = Icons.Filled.Terminal, enabled = !busy, onClick = onProbe)
         probe?.let {
@@ -422,8 +421,8 @@ private fun OpsVerifyCard(
         }
         Spacer(Modifier.height(12.dp))
         OpsEnvRow("桥接阶段", bridge.phase.name)
-        OpsEnvRow("最近心跳", if (bridge.heartbeatOk) "正常" else "未通过")
-        OpsEnvRow("连接端点", bridge.endpoint ?: "未连接")
+        OpsEnvRow("最近心�?, if (bridge.heartbeatOk) "正常" else "未通过")
+        OpsEnvRow("连接端点", bridge.endpoint ?: "未连�?)
         OpsEnvRow("排队命令", bridge.queued.toString())
         OpsEnvRow("重连次数", bridge.retryCount.toString())
         bridge.message?.let {
@@ -432,14 +431,14 @@ private fun OpsVerifyCard(
         }
         Spacer(Modifier.height(14.dp))
         OpsPrimaryButton(
-            text = "ADB 高保真录制",
+            text = "ADB 高保真录�?,
             icon = Icons.Filled.Security,
             enabled = phase == AdbPhase.CONNECTED && !busy,
             onClick = onStartAdbRecord,
         )
         Spacer(Modifier.height(6.dp))
         Text(
-            "Type A 设备也能按帧录制；Type B 的多指语义更可靠。点完后会自动切回游戏，用顶部胶囊结束。",
+            "Type A 设备也能按帧录制；Type B 的多指语义更可靠。点完后会自动切回游戏，用顶部胶囊结束�?,
             color = OpsFaint,
             fontSize = 10.sp,
             lineHeight = 14.sp,
@@ -448,7 +447,7 @@ private fun OpsVerifyCard(
 }
 
 // ---------------------------------------------------------------------------
-// 高级区 / 环境 / 警示 / 底部导航
+// 高级�?/ 环境 / 警示 / 底部导航
 // ---------------------------------------------------------------------------
 
 @Composable
@@ -472,7 +471,7 @@ private fun OpsAdvancedToggle(expanded: Boolean, onToggle: () -> Unit) {
                 modifier = Modifier.size(18.dp),
             )
             Spacer(Modifier.width(8.dp))
-            Text("高级 · raw shell 与审计", color = OpsInk, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            Text("高级 · raw shell 与审�?, color = OpsInk, fontSize = 12.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.weight(1f))
             OpsBadge("默认收起", OpsFaint)
         }
@@ -488,11 +487,11 @@ private fun OpsRawCard(
     onRequest: () -> Unit,
 ) {
     OpsCard(accent = OpsAmber.copy(alpha = 0.6f)) {
-        OpsLead("任意 shell 均需显式确认；常见不可逆命令会被拦截，审计不可关闭。风险自负。")
+        OpsLead("任意 shell 均需显式确认；常见不可逆命令会被拦截，审计不可关闭。风险自负�?)
         Spacer(Modifier.height(10.dp))
         OpsField(command, onCommand, "shell 原文", "例如：input keyevent 3")
         Spacer(Modifier.height(10.dp))
-        OpsPrimaryButton(text = "发送 raw shell", icon = Icons.Filled.Terminal, busy = busy, onClick = onRequest)
+        OpsPrimaryButton(text = "发�?raw shell", icon = Icons.Filled.Terminal, busy = busy, onClick = onRequest)
         result?.let {
             Spacer(Modifier.height(8.dp))
             Text(it, color = OpsMuted, fontSize = 11.sp)
@@ -536,10 +535,10 @@ private fun OpsEnvCard(status: com.aixiaohuadb.adb.AdbStatus) {
         Text("真机环境", color = OpsInk, fontSize = 12.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(8.dp))
         OpsEnvRow("系统版本", "Android ${status.env.sdkInt}")
-        OpsEnvRow("无线配对", if (status.env.supportsWirelessPairing) "支持（Android 11+）" else "不支持")
-        OpsEnvRow("屏幕分辨率", "${status.env.screenWidth} × ${status.env.screenHeight}")
-        OpsEnvRow("当前端点", status.endpointLabel ?: "未连接")
-        OpsEnvRow("已配对端点", status.pairedLabel ?: "尚未配对")
+        OpsEnvRow("无线配对", if (status.env.supportsWirelessPairing) "支持（Android 11+�? else "不支�?)
+        OpsEnvRow("屏幕分辨�?, "${status.env.screenWidth} × ${status.env.screenHeight}")
+        OpsEnvRow("当前端点", status.endpointLabel ?: "未连�?)
+        OpsEnvRow("已配对端�?, status.pairedLabel ?: "尚未配对")
     }
 }
 
@@ -555,7 +554,7 @@ private fun OpsWarning() {
             OpsIcon(icon = Icons.Filled.Security, tint = OpsAmber, size = 30.dp)
             Spacer(Modifier.width(10.dp))
             Text(
-                "仅限自有设备与测试环境。模拟点击可能违反应用或游戏条款，风险自担；本应用不内置提权组件，也不读取设备私有数据。",
+                "仅限自有设备与测试环境。模拟点击可能违反应用或游戏条款，风险自担；本应用不内置提权组件，也不读取设备私有数据�?,
                 color = OpsAmber,
                 fontSize = 10.sp,
                 lineHeight = 15.sp,
@@ -575,8 +574,8 @@ private fun OpsBottomBar(onTab: (String) -> Unit) {
         horizontalArrangement = Arrangement.SpaceEvenly,
     ) {
         listOf(
-            Triple("home", "作战台", Icons.Filled.Home),
-            Triple("panel", "宏面板", Icons.Filled.GridView),
+            Triple("home", "作战�?, Icons.Filled.Home),
+            Triple("panel", "宏面�?, Icons.Filled.GridView),
             Triple("settings", "设置", Icons.Filled.Settings),
         ).forEach { (route, label, icon) ->
             val active = route == "settings"
@@ -600,7 +599,7 @@ private fun OpsBottomBar(onTab: (String) -> Unit) {
 }
 
 // ---------------------------------------------------------------------------
-// 通用小组件
+// 通用小组�?
 // ---------------------------------------------------------------------------
 
 @Composable
@@ -830,13 +829,13 @@ private fun OpsMessage(text: String, onDismiss: () -> Unit) {
         Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(text, color = OpsAmber, fontSize = 11.sp, lineHeight = 16.sp, modifier = Modifier.weight(1f))
             Spacer(Modifier.width(8.dp))
-            TextButton(onClick = onDismiss) { Text("知道了", color = OpsAmber, fontSize = 10.sp) }
+            TextButton(onClick = onDismiss) { Text("知道�?, color = OpsAmber, fontSize = 10.sp) }
         }
     }
 }
 
 // ---------------------------------------------------------------------------
-// 状态映射
+// 状态映�?
 // ---------------------------------------------------------------------------
 
 private data class PhaseInfo(
@@ -848,28 +847,28 @@ private data class PhaseInfo(
 
 private fun phaseInfo(phase: AdbPhase): PhaseInfo = when (phase) {
     AdbPhase.CONNECTED -> PhaseInfo(
-        Icons.Filled.CheckCircle, OpsMint, "链路已就绪",
-        "shell 探活通过，可执行输入命令与 ADB 高保真录制。",
+        Icons.Filled.CheckCircle, OpsMint, "链路已就�?,
+        "shell 探活通过，可执行输入命令�?ADB 高保真录制�?,
     )
     AdbPhase.PAIRED -> PhaseInfo(
-        Icons.Filled.Security, OpsViolet, "已配对，未连接",
-        "身份已保存。回到无线调试主页读取连接端口，再完成连接。",
+        Icons.Filled.Security, OpsViolet, "已配对，未连�?,
+        "身份已保存。回到无线调试主页读取连接端口，再完成连接�?,
     )
     AdbPhase.DISCONNECTED -> PhaseInfo(
         Icons.Filled.LinkOff, OpsMuted, "尚未连接",
-        "先开启无线调试并配对，再填入连接端口。配对端口不能用于连接。",
+        "先开启无线调试并配对，再填入连接端口。配对端口不能用于连接�?,
     )
     AdbPhase.ERROR -> PhaseInfo(
         Icons.Filled.LinkOff, OpsRed, "连接异常",
-        "核对 IP 与连接端口；系统配对弹窗关闭后配对端口会失效。",
+        "核对 IP 与连接端口；系统配对弹窗关闭后配对端口会失效�?,
     )
     AdbPhase.NOT_READY -> PhaseInfo(
         Icons.Filled.Computer, OpsAmber, "尚未就绪",
-        "请先开启开发者选项与无线调试。",
+        "请先开启开发者选项与无线调试�?,
     )
     AdbPhase.UNSUPPORTED -> PhaseInfo(
-        Icons.Filled.Computer, OpsAmber, "系统不支持",
-        "无线调试配对需要 Android 11 及以上。",
+        Icons.Filled.Computer, OpsAmber, "系统不支�?,
+        "无线调试配对需�?Android 11 及以上�?,
     )
 }
 

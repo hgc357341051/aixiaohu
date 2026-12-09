@@ -35,7 +35,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
@@ -62,13 +61,13 @@ import com.aixiaohuadb.ui.theme.WarnBg
 import com.aixiaohuadb.util.PermissionState
 
 /**
- * GAME OPS 权限中心：六项权限集中呈现，状态取自 [PermissionState] 单一真源。
+ * GAME OPS 权限中心：六项权限集中呈现，状态取�?[PermissionState] 单一真源�?
  *
  * 分两组：
- * - 核心链路（悬浮窗 / 无障碍 / 后台运行）—— 不授予则悬浮控制与长连接不可用；
- * - 增强能力（麦克风 / 通知 / 使用情况）—— 语音与前台兜底，可按需授予。
+ * - 核心链路（悬浮窗 / 无障�?/ 后台运行）—�?不授予则悬浮控制与长连接不可用；
+ * - 增强能力（麦克风 / 通知 / 使用情况）—�?语音与前台兜底，可按需授予�?
  *
- * 返回前台自动刷新状态：系统设置页授予后回到本页即时更新，无需手动重启。
+ * 返回前台自动刷新状态：系统设置页授予后回到本页即时更新，无需手动重启�?
  */
 @Composable
 fun PermissionsScreen(
@@ -84,7 +83,7 @@ fun PermissionsScreen(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) { revision++ }
 
-    // 从系统设置返回前台时刷新所有权限状态
+    // 从系统设置返回前台时刷新所有权限状�?
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) revision++
@@ -119,8 +118,8 @@ fun PermissionsScreen(
 
         InfoCard {
             Text(
-                "核心权限决定悬浮控制与后台链路能否工作；增强权限仅在对应模式下启用。" +
-                    "逐项点击开启后返回本页，状态会自动刷新。",
+                "核心权限决定悬浮控制与后台链路能否工作；增强权限仅在对应模式下启用�? +
+                    "逐项点击开启后返回本页，状态会自动刷新�?,
                 style = MaterialTheme.typography.bodySmall,
                 color = Muted,
             )
@@ -130,21 +129,21 @@ fun PermissionsScreen(
 
         PermissionLine(
             icon = Icons.Filled.Layers,
-            title = "悬浮窗",
+            title = "悬浮�?,
             desc = "显示悬浮球与宏指令按钮；不授予则无法在游戏上操作",
             granted = overlay,
             onClick = { openSafely(context, PermissionState.overlaySettingsIntent(context)) },
         )
         PermissionLine(
             icon = Icons.Filled.AccessibilityNew,
-            title = "无障碍服务",
+            title = "无障碍服�?,
             desc = "手势转发与前台跟踪；宏回放的备用执行链路",
             granted = a11y,
             onClick = { openSafely(context, PermissionState.accessibilitySettingsIntent()) },
         )
         PermissionLine(
             icon = Icons.Filled.BatterySaver,
-            title = "后台运行（电池优化白名单）",
+            title = "后台运行（电池优化白名单�?,
             desc = "避免系统休眠切断 ADB 长连接与常驻通知",
             granted = battery,
             onClick = { openSafely(context, PermissionState.batteryOptimizationIntent(context)) },
@@ -155,8 +154,8 @@ fun PermissionsScreen(
 
         PermissionLine(
             icon = Icons.Filled.Mic,
-            title = "麦克风",
-            desc = "语音唤醒与指令采集，端侧处理不上传",
+            title = "麦克�?,
+            desc = "语音唤醒与指令采集，端侧处理不上�?,
             granted = mic,
             onClick = {
                 runtimeLauncher.launch(
@@ -171,7 +170,7 @@ fun PermissionsScreen(
         PermissionLine(
             icon = Icons.Filled.Notifications,
             title = "通知 / 前台服务",
-            desc = "常驻状态通知，保持后台链路可见",
+            desc = "常驻状态通知，保持后台链路可�?,
             granted = notif,
             onClick = {
                 if (Build.VERSION.SDK_INT >= 33) {
@@ -184,19 +183,19 @@ fun PermissionsScreen(
         PermissionLine(
             icon = Icons.Filled.QueryStats,
             title = "使用情况访问",
-            desc = "前台游戏检测的兜底通道；无障碍已开启时可不授",
+            desc = "前台游戏检测的兜底通道；无障碍已开启时可不�?,
             granted = usage,
             onClick = { openSafely(context, PermissionState.usageAccessSettingsIntent()) },
         )
 
         Spacer(Modifier.height(Spacing.md))
         if (!overlay || !a11y) {
-            WarningCard("悬浮窗或无障碍未授予时，悬浮球与宏指令按钮无法工作；仍可进入主界面手动查看。")
+            WarningCard("悬浮窗或无障碍未授予时，悬浮球与宏指令按钮无法工作；仍可进入主界面手动查看�?)
             Spacer(Modifier.height(Spacing.sm))
         }
-        PrimaryButton("进入主界面", onClick = onGranted)
+        PrimaryButton("进入主界�?, onClick = onGranted)
         Spacer(Modifier.height(Spacing.sm))
-        SecondaryButton(text = "仅手动模式进入", onClick = onManualOnly)
+        SecondaryButton(text = "仅手动模式进�?, onClick = onManualOnly)
     }
 }
 
@@ -206,7 +205,7 @@ private fun PermissionOverview(granted: Int, total: Int) {
     InfoCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("权限就绪度", style = MaterialTheme.typography.titleSmall, color = Ink)
+                Text("权限就绪�?, style = MaterialTheme.typography.titleSmall, color = Ink)
                 Spacer(Modifier.height(2.dp))
                 Text(
                     "$granted / $total 项已授予",
@@ -215,7 +214,7 @@ private fun PermissionOverview(granted: Int, total: Int) {
                 )
             }
             StatusBadge(
-                text = if (granted == total) "全部就绪" else "待配置",
+                text = if (granted == total) "全部就绪" else "待配�?,
                 tone = if (granted == total) Tone.OK else Tone.WARN,
                 icon = if (granted == total) Icons.Filled.CheckCircle else null,
             )
@@ -272,7 +271,7 @@ private fun PermissionLine(
         }
         Spacer(Modifier.width(Spacing.sm))
         StatusBadge(
-            text = if (granted) "已授予" else "去开启",
+            text = if (granted) "已授�? else "去开�?,
             tone = if (granted) Tone.OK else Tone.WARN,
             icon = if (granted) Icons.Filled.CheckCircle else null,
         )

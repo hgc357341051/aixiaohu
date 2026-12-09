@@ -19,7 +19,6 @@ import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -35,7 +34,7 @@ import com.aixiaohuadb.ui.theme.Muted
 import com.aixiaohuadb.ui.theme.Spacing
 import java.io.File
 
-/** App 内置脚本备份页：导出、批量导入、WebDAV 备份/还原，不依赖外部脚本。 */
+/** App 内置脚本备份页：导出、批量导入、WebDAV 备份/还原，不依赖外部脚本�?*/
 @Composable
 fun BackupScreen(vm: BackupViewModel, onBack: () -> Unit, onTab: (String) -> Unit) {
     val state by vm.ui.collectAsState()
@@ -43,7 +42,7 @@ fun BackupScreen(vm: BackupViewModel, onBack: () -> Unit, onTab: (String) -> Uni
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) vm.import(uris)
     }
-    // 「选位置导出」：系统保存到界面返回 content Uri，交给 VM 写出整包。
+    // 「选位置导出」：系统保存到界面返�?content Uri，交�?VM 写出整包�?
     val saver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) vm.exportToUri(uri)
     }
@@ -58,13 +57,13 @@ fun BackupScreen(vm: BackupViewModel, onBack: () -> Unit, onTab: (String) -> Uni
     ) {
         SectionCard(icon = Icons.Filled.Storage, title = "本地备份") {
             Text(
-                "导出会保存全部宏、悬浮按钮、控制模式与悬浮窗开关；导入为整包恢复。多选备份时按选择顺序校验，最后一个生效；任意一个文件不合法则全部取消，不改动当前数据。",
+                "导出会保存全部宏、悬浮按钮、控制模式与悬浮窗开关；导入为整包恢复。多选备份时按选择顺序校验，最后一个生效；任意一个文件不合法则全部取消，不改动当前数据�?,
                 style = MaterialTheme.typography.labelSmall,
                 color = Muted,
             )
             Spacer(Modifier.height(Spacing.sm))
             PrimaryButton(
-                text = if (state.busy) "处理中…" else "导出（选位置）",
+                text = if (state.busy) "处理中�? else "导出（选位置）",
                 onClick = { saver.launch(suggestBackupName()) },
                 enabled = !state.busy,
             )
@@ -80,32 +79,32 @@ fun BackupScreen(vm: BackupViewModel, onBack: () -> Unit, onTab: (String) -> Uni
 
         SectionCard(icon = Icons.Filled.CloudDownload, title = "WebDAV") {
             Text(
-                "配置保存在本机；密码不写入诊断日志。还原会覆盖当前脚本配置，建议先本地导出。",
+                "配置保存在本机；密码不写入诊断日志。还原会覆盖当前脚本配置，建议先本地导出�?,
                 style = MaterialTheme.typography.labelSmall,
                 color = Muted,
             )
             Spacer(Modifier.height(Spacing.sm))
             BackupField("WebDAV 目录 URL", state.config.url) { vm.updateConfig(state.config.copy(url = it)) }
-            BackupField("用户名", state.config.username) { vm.updateConfig(state.config.copy(username = it)) }
+            BackupField("用户�?, state.config.username) { vm.updateConfig(state.config.copy(username = it)) }
             BackupField("密码", state.config.password, password = true) {
                 vm.updateConfig(state.config.copy(password = it))
             }
-            BackupField("远端文件名", state.config.remoteName) {
+            BackupField("远端文件�?, state.config.remoteName) {
                 vm.updateConfig(state.config.copy(remoteName = it))
             }
             Text(
-                "文件名支持 {timestamp} 占位符，例如 backup-{timestamp}.json。",
+                "文件名支�?{timestamp} 占位符，例如 backup-{timestamp}.json�?,
                 style = MaterialTheme.typography.labelSmall,
                 color = Muted,
             )
             Spacer(Modifier.height(Spacing.xs))
             Row(modifier = Modifier.fillMaxWidth()) {
                 QuietButton(text = "保存配置", onClick = vm::saveConfig, enabled = !state.busy)
-                QuietButton(text = "备份到 WebDAV", onClick = vm::webdavBackup, enabled = !state.busy)
+                QuietButton(text = "备份�?WebDAV", onClick = vm::webdavBackup, enabled = !state.busy)
             }
             Row(modifier = Modifier.fillMaxWidth()) {
-                QuietButton(text = "仅校验远端", onClick = { vm.webdavRestore(false) }, enabled = !state.busy)
-                QuietButton(text = "从 WebDAV 还原", onClick = { vm.webdavRestore(true) }, enabled = !state.busy)
+                QuietButton(text = "仅校验远�?, onClick = { vm.webdavRestore(false) }, enabled = !state.busy)
+                QuietButton(text = "�?WebDAV 还原", onClick = { vm.webdavRestore(true) }, enabled = !state.busy)
             }
         }
 
@@ -117,9 +116,9 @@ fun BackupScreen(vm: BackupViewModel, onBack: () -> Unit, onTab: (String) -> Uni
             )
         }
         state.details.forEach { item ->
-            val count = item.counts?.let { "宏 ${it.macros} · 按钮 ${it.widgets}" } ?: item.error.orEmpty()
+            val count = item.counts?.let { "�?${it.macros} · 按钮 ${it.widgets}" } ?: item.error.orEmpty()
             Text(
-                "${item.name}：$count${if (item.applied) " · 已应用" else ""}",
+                "${item.name}�?count${if (item.applied) " · 已应�? else ""}",
                 style = MaterialTheme.typography.labelSmall,
                 color = if (item.error != null) Color(0xFFFFB4A2) else Muted,
                 modifier = Modifier.padding(top = 4.dp),
@@ -151,7 +150,7 @@ private fun suggestBackupName(): String {
     return "backup-$stamp.json"
 }
 
-/** [location] 为 content Uri（选位置导出）或绝对路径（旧内部导出），统一转成可分享 Uri。 */
+/** [location] �?content Uri（选位置导出）或绝对路径（旧内部导出），统一转成可分�?Uri�?*/
 private fun shareFile(context: android.content.Context, location: String) {
     val uri = if (location.startsWith("content://")) {
         Uri.parse(location)

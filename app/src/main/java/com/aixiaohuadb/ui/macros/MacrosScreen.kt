@@ -35,7 +35,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -60,8 +59,8 @@ import com.aixiaohuadb.ui.theme.Surface2
 import com.aixiaohuadb.ui.theme.Warn
 
 /**
- * 宏库：搜索 + 列表 + 操作底栏。
- * 不含按键映射 / 备份 Tab；新建走录制工作室。
+ * 宏库：搜�?+ 列表 + 操作底栏�?
+ * 不含按键映射 / 备份 Tab；新建走录制工作室�?
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -114,8 +113,8 @@ fun MacrosScreen(
     }
 
     ScreenFrame(
-        title = "宏",
-        subtitle = "录制 · 改步骤 · 语音说法 · 收藏到 Orb",
+        title = "�?,
+        subtitle = "录制 · 改步�?· 语音说法 · 收藏�?Orb",
         activeTab = "macros",
         onTab = onTab,
         showBack = false,
@@ -147,7 +146,7 @@ fun MacrosScreen(
         if (filtered.isEmpty()) {
             SectionCard(title = "还没有宏") {
                 Text(
-                    "点「录制新宏」走预备→倒计时→采集→回看→保存。无特权也能用无障碍回放。",
+                    "点「录制新宏」走预备→倒计时→采集→回看→保存。无特权也能用无障碍回放�?,
                     color = Muted,
                     style = MaterialTheme.typography.bodyMedium,
                 )
@@ -183,7 +182,7 @@ fun MacrosScreen(
             onDismissRequest = { sheetMacro = null },
             sheetState = sheetState,
         ) {
-            // ModalBottomSheet 内容本身已是 ColumnScope，勿再套 Column(modifier=…)
+            // ModalBottomSheet 内容本身已是 ColumnScope，勿再套 Column(modifier=�?
             Text(
                 macro.name,
                 style = MaterialTheme.typography.titleMedium,
@@ -191,7 +190,7 @@ fun MacrosScreen(
                 modifier = Modifier.padding(horizontal = 20.dp),
             )
             Text(
-                "${macro.steps.size} 步 · 约 ${formatDuration(estimate)}",
+                "${macro.steps.size} �?· �?${formatDuration(estimate)}",
                 color = Muted,
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.padding(horizontal = 20.dp),
@@ -212,7 +211,7 @@ fun MacrosScreen(
                 sheetMacro = null
             }
             SheetAction(
-                if (macro.macroId in favorites) "取消收藏" else "收藏到 Orb（最多 ${MacroFavoritesStore.MAX}）",
+                if (macro.macroId in favorites) "取消收藏" else "收藏�?Orb（最�?${MacroFavoritesStore.MAX}�?,
             ) {
                 vm.toggleFavorite(macro.macroId)
                 sheetMacro = null
@@ -236,7 +235,7 @@ fun MacrosScreen(
             title = { Text("语音说法") },
             text = {
                 Column {
-                    Text("说出下面的短词就会跑「${macro.name}」。", color = Muted)
+                    Text("说出下面的短词就会跑�?{macro.name}」�?, color = Muted)
                     Spacer(Modifier.height(8.dp))
                     OutlinedTextField(
                         value = phraseDraft,
@@ -264,7 +263,7 @@ fun MacrosScreen(
             onDismissRequest = { vm.dismissPhraseConfirm(skip = true) },
             title = { Text("确认语音说法") },
             text = {
-                Text("导入成功。要用「$suggested」作为语音指令吗？也可稍后在宏详情里改。")
+                Text("导入成功。要用�?suggested」作为语音指令吗？也可稍后在宏详情里改�?)
             },
             confirmButton = {
                 TextButton(onClick = { vm.dismissPhraseConfirm(skip = false) }) { Text("确认") }
@@ -277,8 +276,8 @@ fun MacrosScreen(
 
     deleteTarget?.let { macro ->
         ConfirmDialog(
-            title = "删除宏",
-            text = "确定删除「${macro.name}」？说法与收藏会一并清理。",
+            title = "删除�?,
+            text = "确定删除�?{macro.name}」？说法与收藏会一并清理�?,
             confirmLabel = "删除",
             onConfirm = {
                 onDelete(macro.macroId)
@@ -320,9 +319,9 @@ private fun MacroRow(
                 )
                 Text(
                     buildString {
-                        append("${macro.steps.size} 步")
-                        if (!phrase.isNullOrBlank()) append(" · 说法「$phrase」")
-                        if (!macro.enabled) append(" · 已停用")
+                        append("${macro.steps.size} �?)
+                        if (!phrase.isNullOrBlank()) append(" · 说法�?phrase�?)
+                        if (!macro.enabled) append(" · 已停�?)
                     },
                     color = Muted,
                     style = MaterialTheme.typography.bodySmall,

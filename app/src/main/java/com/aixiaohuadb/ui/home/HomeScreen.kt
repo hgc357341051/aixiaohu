@@ -37,7 +37,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -78,8 +77,8 @@ import com.aixiaohuadb.ui.theme.WarnBd
 import com.aixiaohuadb.voice.VoiceLifecycleState
 
 /**
- * 作战台：把原首页状态、手动面板入口与宏列表收进同一张任务台。
- * 所有状态值仍来自 [AppViewModel.UiState]，不伪造「门控通过 / 链路已连接」。
+ * 作战台：把原首页状态、手动面板入口与宏列表收进同一张任务台�?
+ * 所有状态值仍来自 [AppViewModel.UiState]，不伪造「门控通过 / 链路已连接」�?
  */
 @Composable
 fun HomeScreen(
@@ -104,41 +103,41 @@ fun HomeScreen(
         uiState.voiceLifecycle == VoiceLifecycleState.PAUSED
 
     val rawInfo = uiState.voiceState.ui()
-    // 语音未真正启用（STOPPED/DISABLED 等）时，机态文案里的「唤醒监听已开启」是错的：
-    // 生命周期未 RUNNING 时麦克风/模型均未加载，必须按 lifecycle 收敛文案，避免与「语音未开启」按钮矛盾。
+    // 语音未真正启用（STOPPED/DISABLED 等）时，机态文案里的「唤醒监听已开启」是错的�?
+    // 生命周期�?RUNNING 时麦克风/模型均未加载，必须按 lifecycle 收敛文案，避免与「语音未开启」按钮矛盾�?
     val info: UiStateInfo = when {
         !uiState.voiceEffectivelyOn -> UiStateInfo(
             key = "off",
             chip = "OFF",
-            stateLabel = "已关闭",
-            title = "语音未开启",
+            stateLabel = "已关�?,
+            title = "语音未开�?,
             desc = "语音子系统未运行 · 麦克风与模型均未加载",
-            bottom = "在设置页开启语音识别总开关",
-            mode = if (uiState.voiceLifecycle == VoiceLifecycleState.STOPPED) "语音待启动" else "无语音",
+            bottom = "在设置页开启语音识别总开�?,
+            mode = if (uiState.voiceLifecycle == VoiceLifecycleState.STOPPED) "语音待启�? else "无语�?,
             modeDesc = if (uiState.voiceLifecycle == VoiceLifecycleState.STOPPED)
-                "已记住上次开启 · 冷启动不自动拾音，需手动启动" else "仅保留手动面板 · 麦克风不参与",
-            notif = "● 语音未开启 · 点此前往设置",
+                "已记住上次开�?· 冷启动不自动拾音，需手动启动" else "仅保留手动面�?· 麦克风不参与",
+            notif = "�?语音未开�?· 点此前往设置",
             accentHex = "#94A3B8",
             animated = false,
         )
-        // 执行态标题不得固定「换名刀」：UiState 无当前指令字段，统一改为中性安全文案
+        // 执行态标题不得固定「换名刀」：UiState 无当前指令字段，统一改为中性安全文�?
         rawInfo.key == "executing" -> rawInfo.copy(
-            title = "指令执行中",
-            desc = "点击序列执行中 · 具体指令以最近指令为准",
-            notif = "● 执行中 · 指令序列",
+            title = "指令执行�?,
+            desc = "点击序列执行�?· 具体指令以最近指令为�?,
+            notif = "�?执行�?· 指令序列",
         )
         else -> rawInfo
     }
 
     val adbConnected = uiState.runtime.adbConnected
-    // VOSK 已加载时它是主识别引擎；后台分类头即使回退 Demo，也不该在作战台冒充主引擎。
+    // VOSK 已加载时它是主识别引擎；后台分类头即使回退 Demo，也不该在作战台冒充主引擎�?
     val voskActive = uiState.config.recognition.source == RecognitionSource.VOSK &&
         uiState.runtime.modelVersion.contains("vosk-cn-small")
-    // 引擎徽标反映「真正加载并生效」的引擎，必须与 voiceEffectivelyOn 同步：
-    // 语音未运行时不展示 Demo/Vosk（都未加载），避免「开关 ON 却标 Demo」的误导。
+    // 引擎徽标反映「真正加载并生效」的引擎，必须与 voiceEffectivelyOn 同步�?
+    // 语音未运行时不展�?Demo/Vosk（都未加载），避免「开�?ON 却标 Demo」的误导�?
     val engineBadge = when {
-        !uiState.voiceEffectivelyOn -> "引擎未加载"
-        voskActive -> "Vosk 中文小模型"
+        !uiState.voiceEffectivelyOn -> "引擎未加�?
+        voskActive -> "Vosk 中文小模�?
         uiState.isDemo -> "Demo ${uiState.runtime.modelVersion}"
         else -> uiState.runtime.modelVersion
     }
@@ -149,22 +148,22 @@ fun HomeScreen(
         else -> Tone.BRAND
     }
     val voiceLabel = when {
-        !voiceRunning -> "未开启"
-        uiState.voiceLifecycle == VoiceLifecycleState.PAUSED -> "已暂停"
-        else -> "运行中"
+        !voiceRunning -> "未开�?
+        uiState.voiceLifecycle == VoiceLifecycleState.PAUSED -> "已暂�?
+        else -> "运行�?
     }
 
     ScreenFrame(
-        title = "作战台",
+        title = "作战�?,
         subtitle = "战术终端 / 宏与链路总览",
         activeTab = "home",
         onTab = onTab,
     ) {
-        OpsSectionLabel("LINK STATUS", "运行时真实状态")
+        OpsSectionLabel("LINK STATUS", "运行时真实状�?)
         Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
             OpsStatusTile(
                 label = "LINK / ADB",
-                value = if (adbConnected) "已连接" else "未连接",
+                value = if (adbConnected) "已连�? else "未连�?,
                 icon = if (adbConnected) Icons.Filled.Link else Icons.Filled.LinkOff,
                 tint = if (adbConnected) Ok else Muted,
                 modifier = Modifier.weight(1f),
@@ -187,8 +186,8 @@ fun HomeScreen(
 
         Spacer(Modifier.height(Spacing.sm))
         OpsHeroCard(
-            title = "开始录制",
-            description = "免 root 转发录制 · 坐标自动归一化 · 暂停即透传。录完直接命名保存，不经过截图标注。",
+            title = "开始录�?,
+            description = "�?root 转发录制 · 坐标自动归一�?· 暂停即透传。录完直接命名保存，不经过截图标注�?,
             primaryLabel = "录制新宏",
             onPrimary = onNewMacro,
             secondaryLabel = "管理宏库",
@@ -227,7 +226,7 @@ fun HomeScreen(
                     tone = engineBadgeTone,
                 )
                 StatusBadge(
-                    text = if (uiState.continuousListening) "一直监听中" else "3s 指令窗模式",
+                    text = if (uiState.continuousListening) "一直监听中" else "3s 指令窗模�?,
                     tone = if (uiState.continuousListening) Tone.OK else Tone.NEUTRAL,
                 )
             }
@@ -239,27 +238,27 @@ fun HomeScreen(
                 VoiceLifecycleState.DISABLED,
                 VoiceLifecycleState.DESTROYING,
                 VoiceLifecycleState.STARTING,
-                -> PrimaryButton(text = "语音未开启 · 去设置开启", onClick = { onTab("settings") })
+                -> PrimaryButton(text = "语音未开�?· 去设置开�?, onClick = { onTab("settings") })
 
                 VoiceLifecycleState.RUNNING, VoiceLifecycleState.PAUSED ->
                     if (uiState.continuousListening) {
-                        PrimaryButton(text = "退出一直监听", onClick = onExitContinuous)
+                        PrimaryButton(text = "退出一直监�?, onClick = onExitContinuous)
                     } else {
-                        PrimaryButton(text = "开启一直监听", onClick = onStartContinuous)
+                        PrimaryButton(text = "开启一直监�?, onClick = onStartContinuous)
                     }
             }
 
             Spacer(Modifier.height(Spacing.sm))
             Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-                OpsTinyAction("指令窗", Icons.Filled.Notifications, enabled = voiceRunning, onClick = onOpenWindow)
+                OpsTinyAction("指令�?, Icons.Filled.Notifications, enabled = voiceRunning, onClick = onOpenWindow)
                 OpsTinyAction("暂停", Icons.Filled.PauseCircle, enabled = voiceRunning, onClick = onPause)
-                OpsTinyAction("退出", Icons.Filled.PowerOff, tone = Tone.DANGER, enabled = voiceRunning, onClick = onExit)
+                OpsTinyAction("退�?, Icons.Filled.PowerOff, tone = Tone.DANGER, enabled = voiceRunning, onClick = onExit)
             }
             Text(
                 if (uiState.continuousListening)
-                    "一直监听：执行与冷却后自动继续听指令，无需反复开窗；退出监听只回到唤醒词模式，彻底退出请用「退出」。"
+                    "一直监听：执行与冷却后自动继续听指令，无需反复开窗；退出监听只回到唤醒词模式，彻底退出请用「退出」�?
                 else
-                    "3s 指令窗：点「指令窗」后说一次指令；长时间游戏可开启一直监听，退出监听后恢复唤醒词模式。",
+                    "3s 指令窗：点「指令窗」后说一次指令；长时间游戏可开启一直监听，退出监听后恢复唤醒词模式�?,
                 style = MaterialTheme.typography.labelSmall,
                 color = Muted,
             )
@@ -275,12 +274,12 @@ fun HomeScreen(
                 Text("还没有任务卡", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(Spacing.xs))
                 Text(
-                    "进游戏后录制一段手势，或到宏库手动编排步骤。",
+                    "进游戏后录制一段手势，或到宏库手动编排步骤�?,
                     style = MaterialTheme.typography.labelSmall,
                     color = Muted,
                 )
                 Spacer(Modifier.height(Spacing.sm))
-                QuietButton(text = "去宏库", onClick = onManageMacros)
+                QuietButton(text = "去宏�?, onClick = onManageMacros)
             }
         } else {
             macros.take(6).chunked(2).forEach { pair ->
@@ -318,7 +317,7 @@ fun HomeScreen(
                     modifier = Modifier.clickable { gateExpanded = !gateExpanded },
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    StatusBadge(text = "执行状态门控 · 手动确认", tone = Tone.WARN)
+                    StatusBadge(text = "执行状态门�?· 手动确认", tone = Tone.WARN)
                     Spacer(Modifier.weight(1f))
                     Text(
                         if (gateExpanded) "收起" else "说明",
@@ -329,8 +328,8 @@ fun HomeScreen(
                 if (gateExpanded) {
                     Spacer(Modifier.height(Spacing.sm))
                     Text(
-                        "对局中 / 英雄存活 / 持有装备 / 坐标表版本的实时门控条件尚未接入，当前不做自动判定。" +
-                            "执行仅依据手动开窗与已确认的指令，不会伪装为「门控全部通过」。",
+                        "对局�?/ 英雄存活 / 持有装备 / 坐标表版本的实时门控条件尚未接入，当前不做自动判定�? +
+                            "执行仅依据手动开窗与已确认的指令，不会伪装为「门控全部通过」�?,
                         style = MaterialTheme.typography.labelSmall,
                         color = Muted,
                     )
@@ -338,7 +337,7 @@ fun HomeScreen(
             }
         }
 
-        OpsSectionLabel("RECENT FEEDBACK", "最近 ${logs.takeLast(3).size} 条")
+        OpsSectionLabel("RECENT FEEDBACK", "最�?${logs.takeLast(3).size} �?)
         InfoCard {
             if (logs.isEmpty()) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -352,7 +351,7 @@ fun HomeScreen(
                     Column {
                         Text("暂无回执", style = MaterialTheme.typography.bodySmall)
                         Text(
-                            "语音指令 / 宏回放执行后会在此显示",
+                            "语音指令 / 宏回放执行后会在此显�?,
                             style = MaterialTheme.typography.labelSmall,
                             color = Muted,
                         )
@@ -418,4 +417,4 @@ private fun missionSummary(steps: List<ExecStep>): String =
             is ExecStep.Wait -> "等待"
             is ExecStep.Verify -> "校验"
         }
-    } + if (steps.size > 4) " …" else ""
+    } + if (steps.size > 4) " �? else ""

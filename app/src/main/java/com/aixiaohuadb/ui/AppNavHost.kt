@@ -18,7 +18,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -66,7 +65,7 @@ import com.aixiaohuadb.ui.voiceprint.VoiceprintViewModel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/** 单 Activity 导航图：承载 onboarding / 主流程 / 设置与异常自助修复 */
+/** �?Activity 导航图：承载 onboarding / 主流�?/ 设置与异常自助修�?*/
 @Composable
 fun AppNavHost(
     vm: AppViewModel,
@@ -77,8 +76,8 @@ fun AppNavHost(
     val uiState by vm.ui.collectAsState()
     var shadeOpen by remember { mutableStateOf(false) }
 
-    // 引导完成状态：持久化后冷启动直达主页，不再每次强制走 onboarding。
-    // 用 null 区分「尚未读取完成」，期间显示纯深空底，避免首帧闪现引导页。
+    // 引导完成状态：持久化后冷启动直达主页，不再每次强制�?onboarding�?
+    // �?null 区分「尚未读取完成」，期间显示纯深空底，避免首帧闪现引导页�?
     val onboardingDone by container.settingsStore.onboardingDoneFlow.collectAsState(initial = null)
     val persistScope = rememberCoroutineScope()
     val markOnboardingDone: () -> Unit = {
@@ -88,29 +87,29 @@ fun AppNavHost(
         Box(Modifier.fillMaxSize().background(Bg))
         return
     }
-    // 关键：startDestination 只在首次读取后锁定一次。
-    // 若在引导中写标记后让它随 onboardingDone 变化，NavHost 会被重建、导航栈重置，
-    // 导致「下一步 → 权限说明」被直接弹到主页。用 remember 固化首帧决定。
+    // 关键：startDestination 只在首次读取后锁定一次�?
+    // 若在引导中写标记后让它随 onboardingDone 变化，NavHost 会被重建、导航栈重置�?
+    // 导致「下一�?�?权限说明」被直接弹到主页。用 remember 固化首帧决定�?
     val lockedStart by remember { mutableStateOf(if (onboardingDone == true) "home/disabled" else "onboarding") }
     val startDestination = lockedStart
 
-    // 面板 / 映射 / 悬浮设置共用同一 ViewModel，避免 OverlayStore 多实例观察不一致。
+    // 面板 / 映射 / 悬浮设置共用同一 ViewModel，避�?OverlayStore 多实例观察不一致�?
     val overlayVm: OverlayControlViewModel = viewModel(
         factory = SimpleVmFactory { OverlayControlViewModel(container) },
     )
-    // 宏面板与宏库共用同一独立列表 ViewModel，保证勾选、当前脚本与按键绑定状态一致。
+    // 宏面板与宏库共用同一独立列表 ViewModel，保证勾选、当前脚本与按键绑定状态一致�?
     val macroVm: MacroLibraryViewModel = viewModel(
         factory = SimpleVmFactory { MacroLibraryViewModel(context.applicationContext, container) },
     )
-    // startRecordingAndBackground 保留给旧悬浮入口；宏库「录制新宏」走 record_studio。
+    // startRecordingAndBackground 保留给旧悬浮入口；宏库「录制新宏」走 record_studio�?
 
-    // 动态路由（home/{state}、snapshot_annotation）即使与目标图不一致也不能把 App 带崩：
-    // 旧日志里 nav.navigate("home") 曾直接抛 IllegalArgumentException 导致 FATAL。
+    // 动态路由（home/{state}、snapshot_annotation）即使与目标图不一致也不能�?App 带崩�?
+    // 旧日志里 nav.navigate("home") 曾直接抛 IllegalArgumentException 导致 FATAL�?
     val navigateSafe: (String, NavOptionsBuilder.() -> Unit) -> Unit = { route, options ->
         runCatching { nav.navigate(route, options) }
     }
 
-    // 通知栏「悬浮设置」冷启动/回前台后直达设置页；extra 消费一次，避免旋转后重复跳转。
+    // 通知栏「悬浮设置」冷启动/回前台后直达设置页；extra 消费一次，避免旋转后重复跳转�?
     LaunchedEffect(Unit) {
         val activity = context as? android.app.Activity ?: return@LaunchedEffect
         val route = activity.intent?.getStringExtra(OverlayControlService.EXTRA_START_ROUTE)
@@ -122,8 +121,8 @@ fun AppNavHost(
 
     val startRecordingAndBackground: () -> Unit = {
         com.aixiaohuadb.service.OverlayControlService.startRecording(context)
-        // 先让服务真正处理 START_RECORD（添加录制层），再切后台；
-        // 立即 moveTaskToBack 会让 startService 落到后台限制里，被静默拒绝。
+        // 先让服务真正处理 START_RECORD（添加录制层），再切后台�?
+        // 立即 moveTaskToBack 会让 startService 落到后台限制里，被静默拒绝�?
         android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
             (context as? Activity)?.moveTaskToBack(true)
         }, 600L)
@@ -181,7 +180,7 @@ fun AppNavHost(
                     onBack = { nav.popBackStack() },
                     onGranted = {
                         markOnboardingDone()
-                        // 授予权限只启动非语音服务；语音仍需在设置或悬浮面板显式开启。
+                        // 授予权限只启动非语音服务；语音仍需在设置或悬浮面板显式开启�?
                         vm.startServices(context)
                         nav.navigate("home/disabled") { popUpTo("permissions") { inclusive = true } }
                     },
@@ -191,7 +190,7 @@ fun AppNavHost(
                     },
                 )
             }
-            // 从设置页进入的权限中心：授权后回到设置页并让悬浮服务重建，不重置引导栈
+            // 从设置页进入的权限中心：授权后回到设置页并让悬浮服务重建，不重置引导�?
             composable("permissions/settings") {
                 PermissionsScreen(
                     onBack = { nav.popBackStack() },
@@ -330,7 +329,7 @@ fun AppNavHost(
                     onTab = navigateTab,
                 )
             }
-            // 旧 panel 路由并入宏库，避免双真源。
+            // �?panel 路由并入宏库，避免双真源�?
             composable("panel") {
                 LaunchedEffect(Unit) {
                     nav.navigate("macros") {
@@ -345,7 +344,7 @@ fun AppNavHost(
                     onBack = { nav.popBackStack() },
                     onTab = navigateTab,
                     onStartAdbRecord = {
-                        // 从链路页发起增强录制，随后切回游戏；延迟与服务处理保持一致。
+                        // 从链路页发起增强录制，随后切回游戏；延迟与服务处理保持一致�?
                         com.aixiaohuadb.service.OverlayControlService.startAdbRecording(context)
                         android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
                             (context as? Activity)?.moveTaskToBack(true)
@@ -397,7 +396,7 @@ fun AppNavHost(
     }
 }
 
-/** 单 ViewModel 工厂：避免引入 Hilt/Koin */
+/** �?ViewModel 工厂：避免引�?Hilt/Koin */
 class SimpleVmFactory<V : ViewModel>(private val creator: () -> V) : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T = creator() as T

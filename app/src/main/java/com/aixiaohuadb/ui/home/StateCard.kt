@@ -32,7 +32,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -53,9 +52,9 @@ import kotlin.math.abs
 import kotlin.math.sin
 
 /**
- * 7 态共用深色状态卡：呼吸光环 + 麦克风图标 + 7 根波形 + 静态语义底栏。
- * 强调色由当前 state key 决定并通过 [LocalStateCardColors] 下发，杜绝固定 StIdle。
- * 注意：UiState 没有「剩余时间」字段，底栏只显示语义文案，不再用无限循环伪造倒计时。
+ * 7 态共用深色状态卡：呼吸光�?+ 麦克风图�?+ 7 根波�?+ 静态语义底栏�?
+ * 强调色由当前 state key 决定并通过 [LocalStateCardColors] 下发，杜绝固�?StIdle�?
+ * 注意：UiState 没有「剩余时间」字段，底栏只显示语义文案，不再用无限循环伪造倒计时�?
  */
 @Composable
 fun StateCard(info: UiStateInfo) {
@@ -132,7 +131,7 @@ fun StateCard(info: UiStateInfo) {
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
                     ) {
-                        // 双层呼吸光环 + 麦克风图标
+                        // 双层呼吸光环 + 麦克风图�?
                         Box(contentAlignment = Alignment.Center) {
                             Box(
                                 modifier = Modifier
