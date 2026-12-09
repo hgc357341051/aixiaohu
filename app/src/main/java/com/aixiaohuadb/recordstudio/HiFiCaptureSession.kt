@@ -1,30 +1,20 @@
 package com.aixiaohuadb.recordstudio
 
+import com.aixiaohuadb.domain.macro.MacroStep
+
 /**
  * M4：高保真触摸录制（特权 getevent / 多指轨迹）。当前仅占位。
  */
 interface HiFiCaptureSession {
-    val phase: RecordPhase
-    fun start(onStep: (NormalizedStep) -> Unit)
-    fun pause()
-    fun resume()
-    fun stop()
+    fun start(): Boolean
+    fun pauseOrResume(): Boolean
+    fun stop(): List<MacroStep>
+    fun cancel()
 }
 
 class UnsupportedHiFiCapture : HiFiCaptureSession {
-    private var _phase: RecordPhase = RecordPhase.Arm
-    override val phase: RecordPhase
-        get() = _phase
-
-    override fun start(onStep: (NormalizedStep) -> Unit) {
-        _phase = RecordPhase.Capture
-    }
-
-    override fun pause() = Unit
-
-    override fun resume() = Unit
-
-    override fun stop() {
-        _phase = RecordPhase.Review
-    }
+    override fun start(): Boolean = false
+    override fun pauseOrResume(): Boolean = false
+    override fun stop(): List<MacroStep> = emptyList()
+    override fun cancel() = Unit
 }

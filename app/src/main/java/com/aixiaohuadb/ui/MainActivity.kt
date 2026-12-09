@@ -1,15 +1,23 @@
 package com.aixiaohuadb.ui
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.aixiaohuadb.App
 import com.aixiaohuadb.ui.theme.VoiceCtlTheme
 
 class MainActivity : ComponentActivity() {
+
+    /** singleTop 下 onNewIntent 递增，供 NavHost 消费 EXTRA_START_ROUTE。 */
+    var intentEpoch by mutableIntStateOf(0)
+        private set
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // edge-to-edge：状态栏/导航栏透明，内容由 Compose 侧 systemBarsPadding 避让。
@@ -36,5 +44,11 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        intentEpoch++
     }
 }

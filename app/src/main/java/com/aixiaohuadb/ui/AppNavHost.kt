@@ -110,12 +110,15 @@ fun AppNavHost(
         runCatching { nav.navigate(route, options) }
     }
 
-    // 通知栏「悬浮设置」冷启动/回前台后直达设置页；extra 消费一次，避免旋转后重复跳转。
-    LaunchedEffect(Unit) {
+    // 通知栏「悬浮设置」/录制回看：冷启动与 singleTop onNewIntent 都消费一次。
+    val intentEpoch = (context as? MainActivity)?.intentEpoch ?: 0
+    LaunchedEffect(intentEpoch) {
         val activity = context as? android.app.Activity ?: return@LaunchedEffect
-        val route = activity.intent?.getStringExtra(OverlayControlService.EXTRA_START_ROUTE)
-        if (route == OverlayControlService.ROUTE_OVERLAY) {
-            navigateSafe(route) { launchSingleTop = true }
+        val route = activity.intent?.getStringExtra(OverlayControlService.EXTRA_START_ROUTE) ?: return@LaunchedEffect
+        when (route) {
+            OverlayControlService.ROUTE_OVERLAY,
+            com.aixiaohuadb.ui.record.ROUTE_RECORD_STUDIO,
+            -> navigateSafe(route) { launchSingleTop = true }
         }
         activity.intent?.removeExtra(OverlayControlService.EXTRA_START_ROUTE)
     }

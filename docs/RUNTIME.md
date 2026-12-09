@@ -20,7 +20,7 @@
 - `voice.session.VoiceSessionMachine` + `voice.VoiceCoordinator`（Application scope 消费副作用）
 - `asr.AsrEngine` + `asr.IntentLexicon`（phrase → macroId；控制词：退出/暂停/继续）
 - `hud`：Control Orb + Session Rail；收藏来自宏库（最多 4）
-- `recordstudio`：Arm → Countdown → Capture → Review → Commit
+- `recordstudio`：Arm → Countdown → Capture → Review → Commit；标准捕获 = 无障碍覆盖层（`AccessibilityRecorder`），暂停=透传不记步；M4 高保真另入口
 - `playback.PlaybackRouter` + `link.PrivilegedInput`
 - **宏库**：列表 / 底栏操作（运行·编辑·说法·收藏·导出·删除）/ 步骤精修；无 14 槽、无按键映射混装、无备份 Tab
 

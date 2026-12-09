@@ -298,7 +298,11 @@ class AppContainer(private val context: Context) {
         privilegedAvailable = { privilegedInput.isAvailable.value },
     )
 
-    val recordStudio = RecordStudioController()
+    val recordStudio = RecordStudioController(
+        sessionFactory = { listener ->
+            com.aixiaohuadb.recordstudio.AccessibilityCaptureSession(context, listener)
+        },
+    )
 
     lateinit var voiceCoordinator: VoiceCoordinator
 
