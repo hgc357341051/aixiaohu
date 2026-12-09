@@ -28,6 +28,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.aixiaohuadb.machine.UiStateInfo
@@ -49,7 +50,7 @@ import com.aixiaohuadb.ui.theme.Warn
 import com.aixiaohuadb.ui.theme.WarnBg
 import com.aixiaohuadb.voice.VoiceLifecycleState
 
-/** 通知栏覆盖层：原�?shade，提供暂�?/ 退�?/ 恢复入口 */
+/** 通知栏覆盖层：原型 shade，提供暂停 / 退出 / 恢复入口 */
 @Composable
 fun NotificationShade(
     info: UiStateInfo,
@@ -76,13 +77,13 @@ fun NotificationShade(
             NotificationCard(info, voiceRunning, onPause, onExit, onResume)
             Spacer(Modifier.height(Spacing.sm))
             NotificationHint(
-                if (voiceRunning) "退出唤醒后，点悬浮�?/ 通知栏可手动恢复"
-                else "语音已关�?· 无后台监听，需在设置或悬浮面板开�?
+                if (voiceRunning) "退出唤醒后，点悬浮球 / 通知栏可手动恢复"
+                else "语音已关闭 · 无后台监听，需在设置或悬浮面板开启"
             )
             Spacer(Modifier.height(Spacing.md))
-            OutlinedButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) { Text("收起通知�?) }
+            OutlinedButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) { Text("收起通知栏") }
             Text(
-                "下拉通知�?· 常驻操作入口",
+                "下拉通知栏 · 常驻操作入口",
                 color = PanelMuted,
                 modifier = Modifier
                     .padding(top = Spacing.md)
@@ -114,7 +115,7 @@ private fun NotificationCard(
             Column(Modifier.weight(1f)) {
                 Text("小胡 · 语音控制", style = MaterialTheme.typography.bodySmall)
                 Text(
-                    if (voiceRunning) "语音服务运行�? else "语音已关�?· 无后台监�?,
+                    if (voiceRunning) "语音服务运行中" else "语音已关闭 · 无后台监听",
                     style = MaterialTheme.typography.labelSmall, color = Muted,
                 )
                 Spacer(Modifier.height(Spacing.xs))
@@ -123,7 +124,7 @@ private fun NotificationCard(
         }
         Row(modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.md)) {
             ShadeAction(
-                text = if (voiceRunning) "暂停" else "未开�?,
+                text = if (voiceRunning) "暂停" else "未开启",
                 icon = Icons.Filled.PauseCircle,
                 container = WarnBg,
                 content = Warn,
@@ -133,7 +134,7 @@ private fun NotificationCard(
             )
             Spacer(Modifier.width(Spacing.sm))
             ShadeAction(
-                text = if (voiceRunning) "退�? else "未开�?,
+                text = if (voiceRunning) "退出" else "未开启",
                 icon = Icons.Filled.PowerOff,
                 container = DangerBg,
                 content = Danger,
@@ -143,7 +144,7 @@ private fun NotificationCard(
             )
             Spacer(Modifier.width(Spacing.sm))
             ShadeAction(
-                text = if (voiceRunning) "恢复" else "未开�?,
+                text = if (voiceRunning) "恢复" else "未开启",
                 icon = Icons.Filled.Restore,
                 container = BrandSoft,
                 content = Brand,

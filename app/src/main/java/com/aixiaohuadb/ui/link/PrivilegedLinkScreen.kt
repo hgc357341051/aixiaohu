@@ -7,6 +7,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier.Modifier
 import com.aixiaohuadb.di.AppContainer
 import com.aixiaohuadb.playback.PlaybackPolicy
 import com.aixiaohuadb.ui.common.QuietButton
@@ -36,8 +37,8 @@ fun PrivilegedLinkScreen(
     ) {
         SectionCard(title = "链路") {
             Text(
-                "推荐：安�?Shizuku 并授予本应用权限（M2 接入中）。\n" +
-                    "当前 ADB 特权�?{if (privileged) "已连�? else "未连�?}�?,
+                "推荐：安装 Shizuku 并授予本应用权限（M2 接入中）。\n" +
+                    "当前 ADB 特权：${if (privileged) "已连接" else "未连接"}。",
                 style = MaterialTheme.typography.bodyMedium,
             )
             Spacer(Modifier.height(Spacing.sm))
@@ -45,13 +46,13 @@ fun PrivilegedLinkScreen(
         }
         SectionCard(title = "回放策略") {
             Text(
-                "Auto：特权可用时优先特权，否则无障碍�?,
+                "Auto：特权可用时优先特权，否则无障碍。",
                 style = MaterialTheme.typography.labelSmall,
                 color = Muted,
             )
             Spacer(Modifier.height(Spacing.sm))
             Segment(
-                options = listOf("Auto", "仅无障碍", "仅特�?),
+                options = listOf("Auto", "仅无障碍", "仅特权"),
                 selectedIndex = policy.ordinal,
                 onSelect = { index ->
                     container.setPlaybackPolicy(PlaybackPolicy.entries[index])

@@ -27,6 +27,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier.Modifier
 import androidx.compose.ui.unit.dp
 import com.aixiaohuadb.BuildConfig
 import com.aixiaohuadb.config.AsrMode
@@ -68,14 +69,14 @@ fun SettingsScreen(
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
             if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
                 permissionRevision++
-                // 从系统设置授权返回后立即让服务重建悬浮件，避�?授权了但球不回来"
+                // 从系统设置授权返回后立即让服务重建悬浮件，避免"授权了但球不回来"
                 com.aixiaohuadb.service.OverlayControlService.refresh(context)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
-    // 读取 revision 触发重组，实时反映权限状�?
+    // 读取 revision 触发重组，实时反映权限状态
     permissionRevision
     val config by vm.config.collectAsState()
     val controlMode by vm.controlMode.collectAsState()
@@ -84,9 +85,9 @@ fun SettingsScreen(
     val voiceRunning = lifecycleState == com.aixiaohuadb.voice.VoiceLifecycleState.RUNNING ||
         lifecycleState == com.aixiaohuadb.voice.VoiceLifecycleState.PAUSED
     val voiceStateHint = when {
-        voiceRunning -> "运行�?· 麦克风与模型已加�?
+        voiceRunning -> "运行中 · 麦克风与模型已加载"
         lifecycleState == com.aixiaohuadb.voice.VoiceLifecycleState.STOPPED ->
-            "已记住开�?· 本次未自动拾音，点开关启�?
+            "已记住开启 · 本次未自动拾音，点开关启动"
         else -> "默认关闭；开启才会启动麦克风、模型与常驻通知"
     }
     val asrMessage by vm.asrMessage.collectAsState()
@@ -98,19 +99,19 @@ fun SettingsScreen(
     var pendingVoice by remember { mutableStateOf(false) }
     ScreenFrame(
         title = "设置",
-        subtitle = "本地持久�?· ${BuildConfig.FLAVOR_NAME}",
+        subtitle = "本地持久化 · ${BuildConfig.FLAVOR_NAME}",
         activeTab = "settings",
         onTab = onTab,
     ) {
         val corePerms = listOf(
-            "悬浮�? to com.aixiaohuadb.util.PermissionState.overlayGranted(context),
-            "无障�? to com.aixiaohuadb.util.PermissionState.accessibilityEnabled(context),
+            "悬浮窗" to com.aixiaohuadb.util.PermissionState.overlayGranted(context),
+            "无障碍" to com.aixiaohuadb.util.PermissionState.accessibilityEnabled(context),
             "后台运行" to com.aixiaohuadb.util.PermissionState.batteryOptimizationIgnored(context),
         )
         val coreGranted = corePerms.count { it.second }
         SectionCard(icon = Icons.Filled.Security, title = "权限中心") {
             Text(
-                "核心权限 $coreGranted/${corePerms.size} 项就绪。悬浮窗/无障碍被系统回收后，悬浮按钮会失效�?,
+                "核心权限 $coreGranted/${corePerms.size} 项就绪。悬浮窗/无障碍被系统回收后，悬浮按钮会失效。",
                 style = MaterialTheme.typography.labelSmall,
                 color = Muted,
             )
@@ -121,13 +122,13 @@ fun SettingsScreen(
                     verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
                 ) {
                     Text(
-                        "${if (ok) "�? else "�?} $name",
+                        "${if (ok) "●" else "○"} $name",
                         style = MaterialTheme.typography.bodySmall,
                         color = if (ok) androidx.compose.ui.graphics.Color(0xFF3DF5C8) else Warn,
                         modifier = Modifier.weight(1f),
                     )
                     Text(
-                        if (ok) "已授�? else "待授�?,
+                        if (ok) "已授予" else "待授权",
                         style = MaterialTheme.typography.labelSmall,
                         color = if (ok) Muted else Warn,
                     )
@@ -140,7 +141,7 @@ fun SettingsScreen(
 
         SectionCard(icon = Icons.Filled.VideogameAsset, title = "控制模式") {
             Text(
-                "默认无障碍模式，不拾音；语音需显式确认；ADB 保持后台长连接�?,
+                "默认无障碍模式，不拾音；语音需显式确认；ADB 保持后台长连接。",
                 style = MaterialTheme.typography.labelSmall,
                 color = Muted,
             )
@@ -157,15 +158,15 @@ fun SettingsScreen(
 
         SectionCard(icon = Icons.Filled.Mic, title = "语音识别") {
             ToggleRow(
-                "语音识别总开�?,
+                "语音识别总开关",
                 voiceStateHint,
                 voiceRunning,
             ) { enabled ->
-                // 开关反映真实运行状态：STOPPED 时显�?OFF，点开即启动�?
-                // 仅在从未授权（持久值也�?false）时才弹确认，避免已记住开启的用户被重复询问�?
+                // 开关反映真实运行状态：STOPPED 时显示 OFF，点开即启动。
+                // 仅在从未授权（持久值也是 false）时才弹确认，避免已记住开启的用户被重复询问。
                 if (enabled && !voiceEnabled) pendingVoice = true else vm.setVoiceEnabled(enabled)
             }
-            ToggleRow("语音唤醒开�?, "总开关开启后才可能生�?, config.voiceWakeup.enabled) { vm.setWakeEnabled(it) }
+            ToggleRow("语音唤醒开关", "总开关开启后才可能生效", config.voiceWakeup.enabled) { vm.setWakeEnabled(it) }
             SubLabel("运行模式", "voice / manual / manual_silent")
             Segment(
                 options = listOf("voice", "manual", "silent"),
@@ -173,7 +174,7 @@ fun SettingsScreen(
                 onSelect = { vm.setWakeMode(WakeMode.entries[it]) },
             )
             Spacer(Modifier.height(Spacing.md))
-            SubLabel("灵敏度档�?, "保守 / 标准 / 灵敏，控�?FAU 与召�?)
+            SubLabel("灵敏度档位", "保守 / 标准 / 灵敏，控制 FAU 与召回")
             Segment(
                 options = listOf("保守", "标准", "灵敏"),
                 selectedIndex = config.sensitivity.ordinal,
@@ -181,13 +182,13 @@ fun SettingsScreen(
             )
         }
 
-        SectionCard(icon = Icons.Filled.Mic, title = "零训练指令识别（Vosk�?) {
+        SectionCard(icon = Icons.Filled.Mic, title = "零训练指令识别（Vosk）") {
             SubLabel(
                 "识别引擎",
-                "Vosk 使用本地 Grammar 匹配用户绑定短语；未安装模型时自动回退分类头�?,
+                "Vosk 使用本地 Grammar 匹配用户绑定短语；未安装模型时自动回退分类头。",
             )
             Segment(
-                options = listOf("分类�?, "Vosk"),
+                options = listOf("分类头", "Vosk"),
                 selectedIndex = config.recognition.source.ordinal,
                 onSelect = { vm.setRecognitionSource(RecognitionSource.entries[it]) },
             )
@@ -201,9 +202,9 @@ fun SettingsScreen(
             Spacer(Modifier.height(Spacing.sm))
             Text(
                 if (modelStatus.installed) {
-                    "模型已安装：${modelStatus.dirName}�?{modelStatus.totalBytes / 1024 / 1024} MB�?
+                    "模型已安装：${modelStatus.dirName}（${modelStatus.totalBytes / 1024 / 1024} MB）"
                 } else {
-                    "模型未安装。请下载 vosk-model-small-cn-0.22.zip 后导入；全程离线，不上传音频�?
+                    "模型未安装。请下载 vosk-model-small-cn-0.22.zip 后导入；全程离线，不上传音频。"
                 },
                 style = MaterialTheme.typography.labelSmall,
                 color = if (modelStatus.installed) Muted else Warn,
@@ -214,12 +215,12 @@ fun SettingsScreen(
             Spacer(Modifier.height(Spacing.sm))
             SubLabel(
                 "内置自动下载",
-                "多线程分片下载、断点续传；完成后自动校验并安装，无需手动选文件�?,
+                "多线程分片下载、断点续传；完成后自动校验并安装，无需手动选文件。",
             )
             when (download.state) {
                 DownloadState.COMPLETED -> {
-                    Text("下载完成，等待安装�?, style = MaterialTheme.typography.labelSmall, color = Muted)
-                    QuietButton(text = "安装已下载模�?, onClick = vm::installDownloadedModel)
+                    Text("下载完成，等待安装。", style = MaterialTheme.typography.labelSmall, color = Muted)
+                    QuietButton(text = "安装已下载模型", onClick = vm::installDownloadedModel)
                     QuietButton(text = "重新下载", onClick = vm::startModelDownload)
                 }
                 DownloadState.PAUSED -> {
@@ -231,7 +232,7 @@ fun SettingsScreen(
                 }
                 DownloadState.FAILED -> {
                     Text(
-                        "下载失败�?{download.message}",
+                        "下载失败：${download.message}",
                         style = MaterialTheme.typography.labelSmall,
                         color = Warn,
                     )
@@ -242,7 +243,7 @@ fun SettingsScreen(
                     }
                 }
                 DownloadState.IDLE, DownloadState.CANCELLED -> {
-                    QuietButton(text = "开始自动下载模�?, onClick = vm::startModelDownload)
+                    QuietButton(text = "开始自动下载模型", onClick = vm::startModelDownload)
                 }
                 else -> {
                     DownloadProgressView(download)
@@ -252,38 +253,38 @@ fun SettingsScreen(
             }
         }
 
-        SectionCard(icon = Icons.Filled.NotificationsActive, title = "反馈与交�?) {
+        SectionCard(icon = Icons.Filled.NotificationsActive, title = "反馈与交互") {
             ToggleRow("TTS 反馈", "执行结果语音提示", config.feedbackTts) {
                 vm.setFeedback(SettingsViewModel.FeedbackKind.TTS, it)
             }
             ToggleRow("震动反馈", "执行成功 / 失败震动", config.feedbackVibration) {
                 vm.setFeedback(SettingsViewModel.FeedbackKind.VIBRATION, it)
             }
-            ToggleRow("悬浮窗反�?, "不遮挡游�?HUD", config.feedbackOverlay) {
+            ToggleRow("悬浮窗反馈", "不遮挡游戏 HUD", config.feedbackOverlay) {
                 vm.setFeedback(SettingsViewModel.FeedbackKind.OVERLAY, it)
             }
-            ToggleRow("首次退出二次确�?, "防止误说导致不可�?, config.controlWords.c1ConfirmOnFirst) {
+            ToggleRow("首次退出二次确认", "防止误说导致不可用", config.controlWords.c1ConfirmOnFirst) {
                 vm.setExitConfirm(it)
             }
             Row(modifier = Modifier.fillMaxWidth()) {
                 QuietButton(text = "悬浮控制", onClick = onOverlay)
             }
             Text(
-                "控制词：退出唤�?/ 退出识�?/ 暂停 / 恢复",
+                "控制词：退出唤醒 / 退出识别 / 暂停 / 恢复",
                 style = MaterialTheme.typography.labelSmall,
                 color = Muted,
                 modifier = Modifier.padding(top = Spacing.xs),
             )
         }
 
-        SectionCard(icon = Icons.Filled.Security, title = "身份与安�?) {
-            ToggleRow("单人声纹门控", "唤醒与执行双�?1:1 校验", config.speaker.enabled) {
+        SectionCard(icon = Icons.Filled.Security, title = "身份与安全") {
+            ToggleRow("单人声纹门控", "唤醒与执行双重 1:1 校验", config.speaker.enabled) {
                 vm.setSpeakerEnabled(it)
             }
             Row(modifier = Modifier.fillMaxWidth()) {
                 QuietButton(text = "声纹注册 / 管理", onClick = onVoiceprint)
                 Spacer(Modifier.width(Spacing.sm))
-                QuietButton(text = "指令映射 / 坐标�?, onClick = onMapping)
+                QuietButton(text = "指令映射 / 坐标库", onClick = onMapping)
             }
             Row(modifier = Modifier.fillMaxWidth()) {
                 QuietButton(text = "无线 ADB 连接", onClick = onAdb)
@@ -295,7 +296,7 @@ fun SettingsScreen(
         SectionCard(icon = Icons.Filled.Tune, title = "高级") {
             SubLabel(
                 "推理 delegate",
-                "当前实现�?{if (vm.isDemo) "Demo" else "TFLite"} · 模型 ${vm.modelVersion}",
+                "当前实现：${if (vm.isDemo) "Demo" else "TFLite"} · 模型 ${vm.modelVersion}",
             )
             Segment(
                 options = listOf("AUTO", "GPU", "NNAPI", "CPU"),
@@ -303,21 +304,21 @@ fun SettingsScreen(
                 onSelect = { vm.setDelegate(Delegate.entries[it]) },
             )
             Text(
-                "TFLite �?GPU �?NNAPI �?CPU 自动降级；设置页显示实际生效档位�?,
+                "TFLite 按 GPU → NNAPI → CPU 自动降级；设置页显示实际生效档位。",
                 style = MaterialTheme.typography.labelSmall,
                 color = Muted,
                 modifier = Modifier.padding(top = Spacing.sm),
             )
             Spacer(Modifier.height(Spacing.sm))
-            QuietButton(text = "录制工作�?, onClick = onRecordStudio)
+            QuietButton(text = "录制工作室", onClick = onRecordStudio)
             Spacer(Modifier.height(Spacing.sm))
-            QuietButton(text = "脚本备份 / 还原（导出、批量导入、WebDAV�?, onClick = onBackup)
+            QuietButton(text = "脚本备份 / 还原（导出、批量导入、WebDAV）", onClick = onBackup)
             if (BuildConfig.DEBUG_PAGE_VISIBLE) {
                 Spacer(Modifier.height(Spacing.sm))
-                QuietButton(text = "调试页（dev�?, onClick = onDebug)
+                QuietButton(text = "调试页（dev）", onClick = onDebug)
             }
             Spacer(Modifier.height(Spacing.sm))
-            SubLabel("诊断日志", "仅含状态转换与失败原因，不含音�?坐标/设备信息；导出后可自行查看或分享�?)
+            SubLabel("诊断日志", "仅含状态转换与失败原因，不含音频/坐标/设备信息；导出后可自行查看或分享。")
             QuietButton(
                 text = "导出诊断日志",
                 onClick = {
@@ -344,7 +345,7 @@ fun SettingsScreen(
                 title = { Text("离线模型") },
                 text = { Text(asrMessage.orEmpty()) },
                 confirmButton = {
-                    TextButton(onClick = vm::dismissAsrMessage) { Text("知道�?) }
+                    TextButton(onClick = vm::dismissAsrMessage) { Text("知道了") }
                 },
             )
         }
@@ -352,12 +353,12 @@ fun SettingsScreen(
             AlertDialog(
                 onDismissRequest = { pendingVoice = false },
                 title = { Text("开启语音识别？") },
-                text = { Text("将启动麦克风拾音、加载语音模型并显示常驻通知。关闭后物理释放，不会后台监听�?) },
+                text = { Text("将启动麦克风拾音、加载语音模型并显示常驻通知。关闭后物理释放，不会后台监听。") },
                 confirmButton = {
                     TextButton(onClick = {
                         pendingVoice = false
                         vm.setVoiceEnabled(true)
-                    }) { Text("确认开�?) }
+                    }) { Text("确认开启") }
                 },
                 dismissButton = {
                     TextButton(onClick = { pendingVoice = false }) { Text("取消") }

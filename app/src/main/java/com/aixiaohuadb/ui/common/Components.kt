@@ -42,6 +42,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
@@ -78,7 +79,7 @@ import com.aixiaohuadb.ui.theme.WarnBg
 import com.aixiaohuadb.ui.theme.WarnBd
 
 // ---------------------------------------------------------------------------
-// 语义色板：GAME OPS 暗色 token，供徽标 / 指标�?/ 区块卡统一取色
+// 语义色板：GAME OPS 暗色 token，供徽标 / 指标卡 / 区块卡统一取色
 // ---------------------------------------------------------------------------
 enum class Tone { BRAND, OK, WARN, DANGER, INFO, NEUTRAL }
 
@@ -160,7 +161,7 @@ fun ScreenFrame(
 private fun TabBar(activeTab: String, onTab: (String) -> Unit) {
     val tabs = mutableListOf(
         Triple("home", "首页", Icons.Filled.Home),
-        Triple("macros", "�?, Icons.Filled.GridView),
+        Triple("macros", "宏", Icons.Filled.GridView),
         Triple("settings", "设置", Icons.Filled.Settings),
     )
     if (BuildConfig.DEBUG_PAGE_VISIBLE) {
@@ -306,8 +307,8 @@ fun Segment(options: List<String>, selectedIndex: Int, onSelect: (Int) -> Unit) 
 fun ConfirmDialog(
     title: String,
     text: String,
-    confirmLabel: String = "确认退�?,
-    /** 删除类操作用危险色；保存/覆盖类操作用主色，避免用户把两种后果混淆�?*/
+    confirmLabel: String = "确认退出",
+    /** 删除类操作用危险色；保存/覆盖类操作用主色，避免用户把两种后果混淆。 */
     danger: Boolean = true,
     onCancel: () -> Unit,
     onConfirm: () -> Unit,
