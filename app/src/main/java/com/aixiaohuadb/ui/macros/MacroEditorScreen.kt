@@ -32,7 +32,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
+import androidx.compose.ui.modifier.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.aixiaohuadb.domain.macro.MacroAdapter
@@ -64,10 +64,12 @@ fun MacroEditorScreen(
     onDelete: (Long) -> Unit,
 ) {
     if (macro == null) {
-        Column(Modifier = Modifier.padding(24.dp)) {
-            Text("宏不存在或已删除", color = Muted)
-            QuietButton(text = "返回", onClick = onBack)
-        }
+        Text(
+            "宏不存在或已删除",
+            color = Muted,
+            modifier = Modifier.padding(24.dp),
+        )
+        QuietButton(text = "返回", onClick = onBack)
         return
     }
 
@@ -200,8 +202,11 @@ private fun StepCard(
             .fillMaxWidth()
             .clickable(onClick = onExpand),
     ) {
-        Column(Modifier = Modifier.padding(12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+        Column {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(12.dp),
+            ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text("第 ${index + 1} 步 · ${stepKind(step)}", fontWeight = FontWeight.SemiBold)
                     Text(stepSummary(step), color = Muted, style = MaterialTheme.typography.bodySmall)

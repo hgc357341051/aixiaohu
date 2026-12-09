@@ -35,7 +35,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
+import androidx.compose.ui.modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -183,45 +183,50 @@ fun MacrosScreen(
             onDismissRequest = { sheetMacro = null },
             sheetState = sheetState,
         ) {
-            Column(Modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
-                Text(macro.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                Text(
-                    "${macro.steps.size} 步 · 约 ${formatDuration(estimate)}",
-                    color = Muted,
-                    style = MaterialTheme.typography.bodySmall,
-                )
-                Spacer(Modifier.height(12.dp))
-                SheetAction("运行") {
-                    onRun(macro.macroId)
-                    sheetMacro = null
-                }
-                SheetAction("编辑步骤") {
-                    onEdit(macro.macroId)
-                    sheetMacro = null
-                }
-                SheetAction("语音说法") {
-                    phraseDraft = aliases.firstOrNull { it.macroId == macro.macroId }?.phrase
-                        ?: macro.name
-                    phraseMacro = macro
-                    sheetMacro = null
-                }
-                SheetAction(
-                    if (macro.macroId in favorites) "取消收藏" else "收藏到 Orb（最多 ${MacroFavoritesStore.MAX}）",
-                ) {
-                    vm.toggleFavorite(macro.macroId)
-                    sheetMacro = null
-                }
-                SheetAction("导出") {
-                    exportTarget = macro.macroId
-                    exportLauncher.launch("macro-${macro.name}.json")
-                    sheetMacro = null
-                }
-                SheetAction("删除", danger = true) {
-                    deleteTarget = macro
-                    sheetMacro = null
-                }
-                Spacer(Modifier.height(24.dp))
+            // ModalBottomSheet 内容本身已是 ColumnScope，勿再套 Column(modifier=…)
+            Text(
+                macro.name,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(horizontal = 20.dp),
+            )
+            Text(
+                "${macro.steps.size} 步 · 约 ${formatDuration(estimate)}",
+                color = Muted,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(horizontal = 20.dp),
+            )
+            Spacer(Modifier.height(12.dp))
+            SheetAction("运行") {
+                onRun(macro.macroId)
+                sheetMacro = null
             }
+            SheetAction("编辑步骤") {
+                onEdit(macro.macroId)
+                sheetMacro = null
+            }
+            SheetAction("语音说法") {
+                phraseDraft = aliases.firstOrNull { it.macroId == macro.macroId }?.phrase
+                    ?: macro.name
+                phraseMacro = macro
+                sheetMacro = null
+            }
+            SheetAction(
+                if (macro.macroId in favorites) "取消收藏" else "收藏到 Orb（最多 ${MacroFavoritesStore.MAX}）",
+            ) {
+                vm.toggleFavorite(macro.macroId)
+                sheetMacro = null
+            }
+            SheetAction("导出") {
+                exportTarget = macro.macroId
+                exportLauncher.launch("macro-${macro.name}.json")
+                sheetMacro = null
+            }
+            SheetAction("删除", danger = true) {
+                deleteTarget = macro
+                sheetMacro = null
+            }
+            Spacer(Modifier.height(24.dp))
         }
     }
 
