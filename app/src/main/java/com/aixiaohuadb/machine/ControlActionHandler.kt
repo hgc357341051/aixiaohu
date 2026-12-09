@@ -1,7 +1,7 @@
 package com.aixiaohuadb.machine
 
 import com.aixiaohuadb.exec.CommandAction
-import com.aixiaohuadb.exec.ExecutorChain
+import com.aixiaohuadb.exec.Executor
 import com.aixiaohuadb.exec.ExecResult
 import com.aixiaohuadb.exec.ExecutionGuard
 import com.aixiaohuadb.exec.ensureActive
@@ -18,7 +18,7 @@ class ControlActionHandler(
     private val onUnloadModels: suspend () -> Unit,
     private val onStartCapture: suspend () -> Unit,
     private val onStopCapture: suspend () -> Unit,
-    private val executor: ExecutorChain,
+    private val executor: Executor,
     private val onFeedback: (FeedbackType, String) -> Unit,
     private val onTelemetry: (String, String) -> Unit,
     private val onExecResult: (Boolean) -> Unit = {},

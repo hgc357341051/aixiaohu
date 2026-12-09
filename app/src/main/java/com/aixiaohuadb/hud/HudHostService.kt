@@ -31,20 +31,22 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * 唯一游戏内悬浮宿主（FGS）：Orb + 竖轨 + 收藏 Peek。
- * 无大面板；动作经 [actions] 交给 AppContainer。
+ * Single in-game HUD host (FGS): Orb + rail + favorite peek.
  */
 class HudHostService : Service() {
 
     private lateinit var windowManager: WindowManager
     private var rootView: View? = null
     private var params: WindowManager.LayoutParams? = null
+    private var density = 1f
+
+    private fun dp(v: Int): Int = (v * density).toInt()
 
     override fun onCreate() {
         super.onCreate()
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
+        density = resources.displayMetrics.density
         startAsForeground()
-        instance = this
         _hostState.value = HudHostState.Ready
     }
 
@@ -73,7 +75,6 @@ class HudHostService : Service() {
 
     override fun onDestroy() {
         removeHud()
-        instance = null
         _hostState.value = HudHostState.Stopped
         _running.value = false
         super.onDestroy()
@@ -85,7 +86,7 @@ class HudHostService : Service() {
         val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= 26) {
             nm.createNotificationChannel(
-                NotificationChannel(CHANNEL_ID, "游戏内控制", NotificationManager.IMPORTANCE_LOW),
+                NotificationChannel(CHANNEL_ID, "HUD", NotificationManager.IMPORTANCE_LOW),
             )
         }
         val openApp = PendingIntent.getActivity(
@@ -93,8 +94,8 @@ class HudHostService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val notification: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("小胡")
-            .setContentText("游戏内 Orb 运行中")
+            .setContentTitle("Xiaohu")
+            .setContentText("In-game Orb running")
             .setSmallIcon(R.drawable.ic_overlay_controller_silhouette)
             .setContentIntent(openApp)
             .setOngoing(true)
@@ -113,16 +114,14 @@ class HudHostService : Service() {
             return
         }
         if (rootView != null) return
-
-        val density = resources.displayMetrics.density
-        fun dp(v: Int) = (v * density).toInt()
+        density = resources.displayMetrics.density
 
         val peek = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = if (favoriteIds.isEmpty()) View.GONE else View.VISIBLE
             tag = "peek"
         }
-        rebuildPeek(peek, dp)
+        rebuildPeek(peek)
 
         val rail = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -136,23 +135,23 @@ class HudHostService : Service() {
             tag = "rail"
         }
         listOf(
-            "听" to HudAction.Listen,
-            "录" to HudAction.Record,
-            "跑" to HudAction.RunCurrent,
+            "\u542C" to HudAction.Listen,
+            "\u5F55" to HudAction.Record,
+            "\u8DD1" to HudAction.RunCurrent,
             "App" to HudAction.OpenApp,
         ).forEach { (label, action) ->
-            rail.addView(railButton(label, dp) {
+            rail.addView(railButton(label) {
                 _actions.tryEmit(action)
                 collapseRail(rail)
             })
         }
 
         val orb = TextView(this).apply {
-            text = "胡"
+            text = "\u80E1"
             gravity = Gravity.CENTER
             setTextColor(Color.WHITE)
             textSize = 16f
-            background = orbDrawable(dp, recording = false)
+            background = orbDrawable(recording = false)
             minimumWidth = dp(56)
             minimumHeight = dp(56)
             tag = "orb"
@@ -168,14 +167,20 @@ class HudHostService : Service() {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.END
             addView(peek)
-            addView(rail, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).also { it.topMargin = dp(8) })
-            addView(orb, LinearLayout.LayoutParams(dp(56), dp(56)).also {
-                it.topMargin = dp(8)
-                it.gravity = Gravity.END
-            })
+            addView(
+                rail,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).also { it.topMargin = dp(8) },
+            )
+            addView(
+                orb,
+                LinearLayout.LayoutParams(dp(56), dp(56)).also {
+                    it.topMargin = dp(8)
+                    it.gravity = Gravity.END
+                },
+            )
         }
 
         val lp = WindowManager.LayoutParams(
@@ -192,7 +197,7 @@ class HudHostService : Service() {
             y = dp(96)
         }
 
-        bindDrag(column, lp, dp)
+        bindDrag(column, lp)
         runCatching { windowManager.addView(column, lp) }
         rootView = column
         params = lp
@@ -200,7 +205,7 @@ class HudHostService : Service() {
         _hostState.value = HudHostState.Ready
     }
 
-    private fun railButton(label: String, dp: (Int) -> Int, onClick: () -> Unit): TextView =
+    private fun railButton(label: String, onClick: () -> Unit): TextView =
         TextView(this).apply {
             text = label
             gravity = Gravity.CENTER
@@ -218,18 +223,16 @@ class HudHostService : Service() {
             ).also { it.bottomMargin = dp(6) }
         }
 
-    private fun orbDrawable(dp: (Int) -> Int, recording: Boolean) = GradientDrawable().apply {
+    private fun orbDrawable(recording: Boolean) = GradientDrawable().apply {
         shape = GradientDrawable.OVAL
         setColor(if (recording) 0xCC7F1D1D.toInt() else 0xCC0F766E.toInt())
         setStroke(dp(2), if (recording) 0xFFFF4D6D.toInt() else 0xFF3DF5C8.toInt())
     }
 
     private fun updateOrbChrome(recording: Boolean) {
-        val density = resources.displayMetrics.density
-        fun dp(v: Int) = (v * density).toInt()
         val orb = rootView?.findViewWithTag<TextView>("orb") ?: return
-        orb.background = orbDrawable(::dp, recording)
-        orb.text = if (recording) "录" else "胡"
+        orb.background = orbDrawable(recording)
+        orb.text = if (recording) "\u5F55" else "\u80E1"
     }
 
     private var favoriteIds: List<Long> = emptyList()
@@ -239,13 +242,11 @@ class HudHostService : Service() {
         favoriteIds = ids.take(4)
         favoriteLabels = labels.take(4)
         val peek = rootView?.findViewWithTag<LinearLayout>("peek") ?: return
-        val density = resources.displayMetrics.density
-        fun dp(v: Int) = (v * density).toInt()
-        rebuildPeek(peek, ::dp)
+        rebuildPeek(peek)
         peek.visibility = if (favoriteIds.isEmpty()) View.GONE else View.VISIBLE
     }
 
-    private fun rebuildPeek(peek: LinearLayout, dp: (Int) -> Int) {
+    private fun rebuildPeek(peek: LinearLayout) {
         peek.removeAllViews()
         favoriteIds.forEachIndexed { index, id ->
             val label = favoriteLabels.getOrNull(index)?.take(1) ?: "${index + 1}"
@@ -266,7 +267,7 @@ class HudHostService : Service() {
         }
     }
 
-    private fun bindDrag(view: View, lp: WindowManager.LayoutParams, dp: (Int) -> Int) {
+    private fun bindDrag(view: View, lp: WindowManager.LayoutParams) {
         var downX = 0f
         var downY = 0f
         var startX = 0
@@ -326,9 +327,6 @@ class HudHostService : Service() {
         private const val EXTRA_RECORDING = "recording"
         private const val CHANNEL_ID = "hud_host"
         private const val NOTIF_ID = 1011
-
-        @Volatile
-        private var instance: HudHostService? = null
 
         private val _railOpen = MutableStateFlow(false)
         val railOpen: StateFlow<Boolean> = _railOpen.asStateFlow()
