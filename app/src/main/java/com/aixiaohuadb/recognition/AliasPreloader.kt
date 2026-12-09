@@ -126,6 +126,22 @@ class AliasPreloader(
         return planned
     }
 
+    /**
+     * 宏库「语音说法」入口：无别名则先建一条，再写成 USER 短语。
+     * 对外只暴露 phrase → macroId，不再让用户碰槽位概念。
+     */
+    suspend fun setVoicePhrase(macroId: Long, phrase: String): ScriptAlias? {
+        val trimmed = phrase.trim()
+        if (trimmed.isEmpty()) return null
+        val macros = macrosProvider()
+        val macro = macros.firstOrNull { it.macroId == macroId } ?: return null
+        val previous = aliasStore.loadedAliases()
+        if (previous.none { it.macroId == macroId }) {
+            preloadNewMacro(macroId, macro.name)
+        }
+        return confirm(macroId, trimmed)
+    }
+
     private suspend fun planWithPrevious(
         candidates: List<AliasCandidate>,
         previous: List<ScriptAlias>,

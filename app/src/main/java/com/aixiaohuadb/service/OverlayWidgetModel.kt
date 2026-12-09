@@ -45,8 +45,8 @@ data class BallConfig(
 )
 
 /**
- * 自定义宏：录制得到的步骤序列，Tap 为 1080×2340 基准坐标。
- * macroId 从 1000 起；执行由 MacroResolver 直接构造 CommandAction。
+ * 自定义宏：步骤以 ExecStep 落盘（兼容现存储）；编辑器侧用 MacroStep 归一化坐标。
+ * macroId 从 1000 起。步数仅软提示，不做神话硬顶。
  */
 data class MacroConfig(
     val macroId: Long,
@@ -57,7 +57,10 @@ data class MacroConfig(
 ) {
     companion object {
         const val MACRO_ID_BASE = 1000L
-        const val MAX_STEPS = 24
+        /** 软提示阈值；超过可继续保存，仅 UI 警告。 */
+        const val SOFT_STEP_WARN = 40
+        /** 防失控上限；不是产品设计真理。 */
+        const val MAX_STEPS = 200
     }
 }
 

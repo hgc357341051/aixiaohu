@@ -1,8 +1,20 @@
 name: build-apk
 
+# 仅发版消耗 Actions：push v* tag 或手动触发。日常请本地 gradlew。
 on:
   push:
+    tags:
+      - 'v*'
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: '是否用当前 ref 名发布 GitHub Release（tag 构建默认发布）'
+        required: false
+        default: 'false'
+        type: choice
+        options:
+          - 'false'
+          - 'true'
 
 jobs:
   build:
@@ -36,7 +48,7 @@ jobs:
       - name: 运行 JVM 单元测试
         run: ./gradlew --no-daemon testDevDebugUnitTest
 
-      - name: 上传 APK（文件名含 commit sha）
+      - name: 上传 APK（文件名含 short sha）
         env:
           SHA: ${{ github.sha }}
         run: |
@@ -52,22 +64,22 @@ jobs:
           path: artifacts/*.apk
           retention-days: 14
 
-      - name: 发布 GitHub Release
+      - name: 发布 GitHub Release（仅 tag 或手动勾选）
+        if: startsWith(github.ref, 'refs/tags/v') || github.event.inputs.publish_release == 'true'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: dev-${{ github.run_id }}-r${{ github.run_attempt }}
-          name: devDebug #${{ github.run_number }} (${{ github.sha }})
+          tag_name: ${{ github.ref_name }}
+          name: ${{ github.ref_name }}
           body: |
-            ✅ 自动构建成功，已生成可安装的 devDebug APK。
+            可安装包（devDebug）
 
+            - Tag / Ref: `${{ github.ref_name }}`
             - Commit: `${{ github.sha }}`
-            - Branch: `${{ github.ref_name }}`
-            - Workflow run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-            - APK: `app-dev-debug-${{ github.sha }}.apk`（Release 资产取前 8 位 short sha）
+            - Workflow: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
             - 包名: `com.aixiaohuadb`
 
-            说明：该版本为自动构建的预发布包，TFLite 真实模型与声纹模板仍待集成。
-          prerelease: true
+            日常开发请本地执行 `./gradlew assembleDevDebug testDevDebugUnitTest`；仅发版时推送 `v*` tag。
+          prerelease: ${{ contains(github.ref_name, '-') }}
           draft: false
           files: artifacts/*.apk
           fail_on_unmatched_files: true

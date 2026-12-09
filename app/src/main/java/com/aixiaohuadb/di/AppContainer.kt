@@ -6,6 +6,20 @@ import com.aixiaohuadb.adb.AdbBridgeController
 import com.aixiaohuadb.adb.AdbClient
 import com.aixiaohuadb.adb.AdbInputExecutor
 import com.aixiaohuadb.adb.AdbPhase
+import com.aixiaohuadb.asr.IntentLexicon
+import com.aixiaohuadb.asr.NoOpWakeWordEngine
+import com.aixiaohuadb.asr.WakeWordEngine
+import com.aixiaohuadb.recordstudio.HiFiCaptureSession
+import com.aixiaohuadb.recordstudio.UnsupportedHiFiCapture
+import com.aixiaohuadb.asr.VoskAsrEngine
+import com.aixiaohuadb.domain.macro.MacroAdapter
+import com.aixiaohuadb.link.KadbPrivilegedInput
+import com.aixiaohuadb.link.PrivilegedInput
+import com.aixiaohuadb.playback.NotDispatchedException
+import com.aixiaohuadb.playback.PlaybackPolicy
+import com.aixiaohuadb.playback.PlaybackRouter
+import com.aixiaohuadb.playback.StepExecutor
+import com.aixiaohuadb.recordstudio.RecordStudioController
 import com.aixiaohuadb.audio.AudioCapture
 import com.aixiaohuadb.audio.FeatureExtractor
 import com.aixiaohuadb.audio.FrontEnd
@@ -43,20 +57,26 @@ import com.aixiaohuadb.machine.VoiceEvent
 import com.aixiaohuadb.machine.VoiceState
 import com.aixiaohuadb.machine.VoiceStateMachine
 import com.aixiaohuadb.macro.MacroBindingStore
+import com.aixiaohuadb.macro.MacroFavoritesStore
 import com.aixiaohuadb.recognition.AliasPreloader
 import com.aixiaohuadb.recognition.ScriptAliasStore
 import com.aixiaohuadb.monitor.Telemetry
 import com.aixiaohuadb.service.ControlMode
 import com.aixiaohuadb.service.MacroResolver
+import com.aixiaohuadb.hud.ControlOrbService
+import com.aixiaohuadb.hud.HudAction
 import com.aixiaohuadb.service.OverlayControlService
 import com.aixiaohuadb.service.OverlayStore
 import com.aixiaohuadb.service.VoiceAccessibilityService
 import com.aixiaohuadb.service.VoiceForegroundService
+import com.aixiaohuadb.voice.VoiceCoordinator
 import com.aixiaohuadb.voice.VoiceLifecycleController
 import com.aixiaohuadb.voice.VoiceLifecycleState
 import com.aixiaohuadb.voice.VoiceModelOwner
 import com.aixiaohuadb.voice.VoiceStartReason
 import com.aixiaohuadb.voice.VoiceStopReason
+import com.aixiaohuadb.voice.session.VoiceSessionMachine
+import com.aixiaohuadb.voice.session.VoiceSessionState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -120,13 +140,33 @@ class AppContainer(private val context: Context) {
      * 单删 OverlayStore 会让绑定残留：设置页仍显示已删短语、槽位被占死，
      * 虽然 MacroBindingStore.resolve 不会误执行，但用户无法重新绑定该槽位。
      */
+    val macroFavorites = MacroFavoritesStore(context)
+
     fun removeMacroWithBinding(macroId: Long) {
         OverlayStore.removeMacro(macroId)
+        macroFavorites.remove(macroId)
         scope.launch {
             macroBindingStore.bindings.value
                 .filter { it.macroId == macroId }
                 .forEach { macroBindingStore.unbind(it.slot) }
             aliasPreloader.cancel(macroId)
+            syncIntentLexiconLocked()
+        }
+    }
+
+    /** 宏库设置语音说法：phrase → macroId，同步 IntentLexicon。 */
+    fun setVoicePhrase(macroId: Long, phrase: String, onDone: (Boolean, String) -> Unit = { _, _ -> }) {
+        scope.launch {
+            aliasSyncMutex.withLock {
+                val alias = aliasPreloader.setVoicePhrase(macroId, phrase)
+                syncIntentLexiconLocked()
+                val ok = alias?.isReady == true
+                onDone(ok, when {
+                    ok -> "说法已生效：${alias?.phrase}"
+                    alias == null -> "说法无效或宏不存在"
+                    else -> "说法未就绪：${alias.state.name} ${alias.reason}".trim()
+                })
+            }
         }
     }
 
@@ -156,6 +196,129 @@ class AppContainer(private val context: Context) {
         { config.exec.heartbeatS },
         { config.exec.reconnectMax },
     )
+
+    val voiceSessionMachine = VoiceSessionMachine(scope)
+    val intentLexicon = IntentLexicon()
+    val wakeWordEngine: WakeWordEngine = NoOpWakeWordEngine()
+    val hiFiCapture: HiFiCaptureSession = UnsupportedHiFiCapture()
+
+    val voskAsrEngine = VoskAsrEngine(
+        backend = asrBackend,
+        modelInstaller = voskModelInstaller,
+        modelDirName = { config.recognition.asr.modelDirName },
+        sampleRate = { config.recognition.asr.sampleRate },
+    )
+
+    val privilegedInput: PrivilegedInput = KadbPrivilegedInput(adbClient, scope)
+
+    private val _playbackPolicy = MutableStateFlow(PlaybackPolicy.Auto)
+    val playbackPolicy: StateFlow<PlaybackPolicy> = _playbackPolicy.asStateFlow()
+
+    fun setPlaybackPolicy(policy: PlaybackPolicy) {
+        _playbackPolicy.value = policy
+    }
+
+    private val accessibilityStepExecutor = object : StepExecutor {
+        override suspend fun tap(nx: Float, ny: Float): Result<Unit> =
+            dispatchGesture { sink, sw, sh ->
+                val (x, y) = coordinateMapper.map(
+                    (nx * MacroAdapter.BASE_WIDTH).toInt(),
+                    (ny * MacroAdapter.BASE_HEIGHT).toInt(),
+                    sw,
+                    sh,
+                )
+                if (sink.tap(x, y)) Result.success(Unit)
+                else Result.failure(IllegalStateException("无障碍点击失败"))
+            }
+
+        override suspend fun swipe(
+            x1: Float,
+            y1: Float,
+            x2: Float,
+            y2: Float,
+            durationMs: Int,
+        ): Result<Unit> = dispatchGesture { sink, sw, sh ->
+            val (fx, fy) = coordinateMapper.map(
+                (x1 * MacroAdapter.BASE_WIDTH).toInt(),
+                (y1 * MacroAdapter.BASE_HEIGHT).toInt(),
+                sw,
+                sh,
+            )
+            val (tx, ty) = coordinateMapper.map(
+                (x2 * MacroAdapter.BASE_WIDTH).toInt(),
+                (y2 * MacroAdapter.BASE_HEIGHT).toInt(),
+                sw,
+                sh,
+            )
+            if (sink.swipe(fx, fy, tx, ty, durationMs)) Result.success(Unit)
+            else Result.failure(IllegalStateException("无障碍滑动失败"))
+        }
+
+        private suspend fun dispatchGesture(
+            block: suspend (com.aixiaohuadb.exec.GestureSink, Int, Int) -> Result<Unit>,
+        ): Result<Unit> {
+            val sink = VoiceAccessibilityService.instance
+                ?: return Result.failure(NotDispatchedException("无障碍未开启"))
+            val (sw, sh) = screenSize()
+            if (sw <= 0 || sh <= 0) {
+                return Result.failure(NotDispatchedException("无效屏幕尺寸"))
+            }
+            return block(sink, sw, sh)
+        }
+    }
+
+    private val privilegedStepExecutor = object : StepExecutor {
+        override suspend fun tap(nx: Float, ny: Float): Result<Unit> {
+            val (sw, sh) = screenSize()
+            val x = (nx * sw).toInt().coerceIn(0, sw)
+            val y = (ny * sh).toInt().coerceIn(0, sh)
+            return privilegedInput.tap(x, y)
+        }
+
+        override suspend fun swipe(
+            x1: Float,
+            y1: Float,
+            x2: Float,
+            y2: Float,
+            durationMs: Int,
+        ): Result<Unit> {
+            val (sw, sh) = screenSize()
+            val fx = (x1 * sw).toInt().coerceIn(0, sw)
+            val fy = (y1 * sh).toInt().coerceIn(0, sh)
+            val tx = (x2 * sw).toInt().coerceIn(0, sw)
+            val ty = (y2 * sh).toInt().coerceIn(0, sh)
+            return privilegedInput.swipe(fx, fy, tx, ty, durationMs)
+        }
+    }
+
+    val playbackRouter = PlaybackRouter(
+        a11y = accessibilityStepExecutor,
+        privileged = privilegedStepExecutor,
+        policy = { _playbackPolicy.value },
+        privilegedAvailable = { privilegedInput.isAvailable.value },
+    )
+
+    val recordStudio = RecordStudioController()
+
+    lateinit var voiceCoordinator: VoiceCoordinator
+
+    init {
+        voiceCoordinator = VoiceCoordinator(
+            applicationScope = scope,
+            machine = voiceSessionMachine,
+            onExecuteMacro = { macroId, _ -> executeMacro(macroId) },
+            onLoadAsr = {
+                withContext(Dispatchers.Default) {
+                    loadAsrIfNeeded()
+                    if (asrBackend.isLoaded) Result.success(Unit)
+                    else Result.failure(IllegalStateException("ASR 未就绪"))
+                }
+            },
+            onUnloadAsr = { asrBackend.unload() },
+            onStartCapture = { startCapture() },
+            onStopCapture = { stopCapture() },
+        )
+    }
 
     /** 语音禁用时立即翻转，两个执行器每步检查；仅语音链使用，手动回放绝不共用 */
     private val voiceExecutionGuard = ExecutionGuard { voiceLifecycle.isExecutionCancelled() }
@@ -308,8 +471,20 @@ class AppContainer(private val context: Context) {
     /** 宏启用/停用变化后重算别名，关闭的宏立即撤销 Grammar 绑定。 */
     fun revalidateAliases() {
         scope.launch {
-            aliasSyncMutex.withLock { aliasPreloader.revalidate() }
+            aliasSyncMutex.withLock {
+                aliasPreloader.revalidate()
+                syncIntentLexiconLocked()
+            }
         }
+    }
+
+    /** 将 READY 别名同步到 IntentLexicon + Vosk 短语表。 */
+    private fun syncIntentLexiconLocked() {
+        val map = scriptAliasStore.snapshot()
+            .filter { it.isReady }
+            .associate { it.phrase to it.macroId }
+        intentLexicon.replacePhrases(map)
+        voskAsrEngine.updatePhrases(map.keys.toList())
     }
 
     /**
@@ -356,7 +531,46 @@ class AppContainer(private val context: Context) {
         onStateChanged = { updateRuntimeMetrics() },
     )
 
+    fun openListenSession() {
+        scope.launch { ensureVoiceSessionReady(); voiceCoordinator.openListen() }
+    }
+
+    fun enableContinuousSession() {
+        scope.launch { ensureVoiceSessionReady(); voiceCoordinator.enableContinuous() }
+    }
+
+    fun exitVoiceSession() {
+        scope.launch { voiceCoordinator.exitVoice() }
+    }
+
+    private suspend fun ensureVoiceSessionReady() {
+        if (voiceLifecycle.state.value == VoiceLifecycleState.DISABLED) {
+            voiceLifecycle.enable(VoiceStartReason.SETTINGS_TOGGLE)
+        }
+        if (voiceSessionMachine.state.value == VoiceSessionState.Off) {
+            voiceCoordinator.enterReady()
+        }
+    }
+
     fun initialize() {
+        voiceCoordinator.start()
+        scope.launch {
+            ControlOrbService.actions.collect { action ->
+                when (action) {
+                    HudAction.Listen -> openListenSession()
+                    HudAction.Record -> Unit // UI 路由由 Activity 侧扩展
+                    HudAction.RunCurrent -> {
+                        val fav = macroFavorites.ids.value.firstOrNull { id ->
+                            OverlayStore.macros.value.any { it.macroId == id && it.enabled }
+                        }
+                        val id = fav
+                            ?: OverlayStore.macros.value.firstOrNull { it.enabled }?.macroId
+                        if (id != null) executeMacro(id)
+                    }
+                    HudAction.OpenApp -> Unit
+                }
+            }
+        }
         // 冷启动只读取持久化开关，绝不 pipeline.start / 麦克风 attach / 模型加载
         voiceLifecycle.restorePersistedState()
         refreshVoskModelStatus()

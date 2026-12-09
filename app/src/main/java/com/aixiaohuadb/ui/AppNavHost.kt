@@ -40,7 +40,9 @@ import com.aixiaohuadb.ui.debug.DebugScreen
 import com.aixiaohuadb.ui.debug.DebugViewModel
 import com.aixiaohuadb.ui.diagnostics.DiagnosticsScreen
 import com.aixiaohuadb.ui.diagnostics.DiagnosticsViewModel
-import com.aixiaohuadb.ui.home.HomeScreen
+import com.aixiaohuadb.ui.home.HomeReadyScreen
+import com.aixiaohuadb.ui.link.PrivilegedLinkScreen
+import com.aixiaohuadb.ui.record.RecordStudioScreen
 import com.aixiaohuadb.exec.MacroKeyTrigger
 import com.aixiaohuadb.service.OverlayControlService
 import com.aixiaohuadb.service.OverlayStore
@@ -100,6 +102,7 @@ fun AppNavHost(
     val macroVm: MacroLibraryViewModel = viewModel(
         factory = SimpleVmFactory { MacroLibraryViewModel(context.applicationContext, container) },
     )
+    // startRecordingAndBackground 保留给旧悬浮入口；宏库「录制新宏」走 record_studio。
 
     // 动态路由（home/{state}、snapshot_annotation）即使与目标图不一致也不能把 App 带崩：
     // 旧日志里 nav.navigate("home") 曾直接抛 IllegalArgumentException 导致 FATAL。
@@ -200,22 +203,49 @@ fun AppNavHost(
                 )
             }
             composable("home/{state}") {
-                val homeMacros by overlayVm.macros.collectAsState()
-                HomeScreen(
-                    uiState = uiState,
-                    macros = homeMacros,
+                val homeScope = rememberCoroutineScope()
+                HomeReadyScreen(
+                    container = container,
                     onTab = navigateTab,
-                    onNotification = { shadeOpen = true },
-                    onOpenWindow = vm::openWindow,
-                    onPause = vm::pause,
-                    onExit = vm::requestExit,
-                    onResume = vm::resume,
-                    onStartContinuous = vm::startContinuousListening,
-                    onExitContinuous = vm::exitContinuousListening,
-                    onRunMacro = vm::runMacro,
-                    onEditMacro = { macroId -> nav.navigate("macro_editor/$macroId") },
-                    onNewMacro = startRecordingAndBackground,
-                    onManageMacros = { nav.navigate("macros") },
+                    onOpenListen = container::openListenSession,
+                    onEnableContinuous = container::enableContinuousSession,
+                    onPause = {
+                        homeScope.launch {
+                            container.voiceCoordinator.pause()
+                        }
+                    },
+                    onExitVoice = container::exitVoiceSession,
+                )
+            }
+            composable("home_ready") {
+                val homeScope = rememberCoroutineScope()
+                HomeReadyScreen(
+                    container = container,
+                    onTab = navigateTab,
+                    onOpenListen = container::openListenSession,
+                    onEnableContinuous = container::enableContinuousSession,
+                    onPause = {
+                        homeScope.launch {
+                            container.voiceCoordinator.pause()
+                        }
+                    },
+                    onExitVoice = container::exitVoiceSession,
+                )
+            }
+            composable("record_studio") {
+                RecordStudioScreen(
+                    container = container,
+                    onTab = navigateTab,
+                    onBack = { nav.popBackStack() },
+                    onToast = vm::toast,
+                )
+            }
+            composable("privileged_link") {
+                PrivilegedLinkScreen(
+                    container = container,
+                    onTab = navigateTab,
+                    onBack = { nav.popBackStack() },
+                    onOpenAdb = { nav.navigate("adb") },
                 )
             }
             composable("macros") {
@@ -225,41 +255,22 @@ fun AppNavHost(
                     onTab = navigateTab,
                     onRun = { macroId ->
                         vm.runMacro(macroId)
-                        nav.navigate("home/executing") { launchSingleTop = true }
                     },
                     onEdit = { macroId -> nav.navigate("macro_editor/$macroId") },
                     onDelete = { macroId -> container.removeMacroWithBinding(macroId) },
-                    onNew = startRecordingAndBackground,
-                    onOpenBackupSettings = { nav.navigate("backup") },
+                    onRecordNew = { nav.navigate("record_studio") },
                 )
             }
             composable("macro_editor/{macroId}") { entry ->
                 val macros by overlayVm.macros.collectAsState()
-                val widgets by OverlayStore.widgets.collectAsState()
-                val keyBindings by OverlayStore.keyBindings.collectAsState()
                 val macroId = entry.arguments?.getString("macroId")?.toLongOrNull()
                 val target = macros.firstOrNull { it.macroId == macroId }
-                // 悬浮显示开关对应 macro:{id} 按钮的 enabled；绑定标签反查哪些按键指向本宏。
-                val widgetVisible = widgets.firstOrNull { it.id == "macro:$macroId" }?.enabled ?: true
-                val bindingLabels = if (macroId == null) {
-                    emptyList()
-                } else {
-                    keyBindings.targets.entries
-                        .filter { it.value == macroId }
-                        .map { it.key.label }
-                        .sorted()
-                }
                 MacroEditorScreen(
                     macro = target,
-                    widgetVisible = widgetVisible,
-                    bindingLabels = bindingLabels,
                     onBack = { nav.popBackStack() },
-                    onTab = navigateTab,
-                    onSave = { name, steps, shown ->
+                    onSave = { name, steps ->
                         if (macroId != null) {
                             OverlayStore.updateMacro(macroId, name, steps)
-                            OverlayStore.setWidgetEnabled("macro:$macroId", shown)
-                            // 编辑器改名后重载预热词，使 Grammar 跟随新脚本名。
                             container.preloadNewMacro(macroId, name)
                             nav.popBackStack()
                         }
@@ -281,6 +292,8 @@ fun AppNavHost(
                     onPermissions = { nav.navigate("permissions/settings") },
                     onDiagnostics = { nav.navigate("diagnostics") },
                     onBackup = { nav.navigate("backup") },
+                    onPrivilegedLink = { nav.navigate("privileged_link") },
+                    onRecordStudio = { nav.navigate("record_studio") },
                     onDebug = { if (BuildConfig.DEBUG_PAGE_VISIBLE) nav.navigate("debug") },
                 )
             }
@@ -317,20 +330,14 @@ fun AppNavHost(
                     onTab = navigateTab,
                 )
             }
+            // 旧 panel 路由并入宏库，避免双真源。
             composable("panel") {
-                MacrosScreen(
-                    vm = macroVm,
-                    onBack = { nav.popBackStack() },
-                    onTab = navigateTab,
-                    onRun = { macroId ->
-                        vm.runMacro(macroId)
-                        nav.navigate("home/executing") { launchSingleTop = true }
-                    },
-                    onEdit = { macroId -> nav.navigate("macro_editor/$macroId") },
-                    onDelete = { macroId -> container.removeMacroWithBinding(macroId) },
-                    onNew = startRecordingAndBackground,
-                    onOpenBackupSettings = { nav.navigate("backup") },
-                )
+                LaunchedEffect(Unit) {
+                    nav.navigate("macros") {
+                        launchSingleTop = true
+                        popUpTo("panel") { inclusive = true }
+                    }
+                }
             }
             composable("adb") {
                 AdbScreen(

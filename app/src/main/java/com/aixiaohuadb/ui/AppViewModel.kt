@@ -206,6 +206,8 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
 
     fun dismissToast() = _ui.update { it.copy(toast = null) }
 
+    fun toast(message: String) = _ui.update { it.copy(toast = message) }
+
     fun lastDemoFactory(): DemoInferenceFactory? = container.currentFactory as? DemoInferenceFactory
 
     /** 调试注入：commandId 只代表语音槽位，不再携带任何内置固定指令语义 */

@@ -120,7 +120,7 @@ fun ScreenFrame(
             title = {
                 Column {
                     Text(
-                        "GAME OPS",
+                        "小胡",
                         color = Brand,
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
@@ -160,8 +160,8 @@ fun ScreenFrame(
 @Composable
 private fun TabBar(activeTab: String, onTab: (String) -> Unit) {
     val tabs = mutableListOf(
-        Triple("home", "作战台", Icons.Filled.Home),
-        Triple("panel", "宏面板", Icons.Filled.GridView),
+        Triple("home", "首页", Icons.Filled.Home),
+        Triple("macros", "宏", Icons.Filled.GridView),
         Triple("settings", "设置", Icons.Filled.Settings),
     )
     if (BuildConfig.DEBUG_PAGE_VISIBLE) {

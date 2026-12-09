@@ -1,18 +1,19 @@
 # 小胡 · 语音控制（Android 自用测试版）
 
-端侧语音控制原型工程：两级唤醒 + 单人声纹门控 + 控制词 C0–C4 + 14 类换装指令 + 无障碍/内嵌 ADB 双执行链路。
+**规格以场控校正为准**：[docs/RUNTIME.md](docs/RUNTIME.md) · 原型 [docs/prototypes/index.html](docs/prototypes/index.html)。旧 ARCHITECTURE / IMPLEMENTATION 文档不作规格。
+
+端侧短指令驱动宏：开听 / 一直听 → 离线 ASR → 执行宏；标准录制工作室；无障碍回放；可选特权增强（Shizuku / 无线 ADB）。
 **仅限自有设备与测试账号、学习研究使用，不发布市场、不牟利，风险自担。**
 
-## 功能说明
+## 功能说明（现行）
 
-- **15 个页面/状态**：引导、权限、主页 7 态、设置、声纹、手动面板、无线 ADB 连接、指令映射、调试页（dev flavor），底部 TabBar 与通知栏覆盖层、C1 退出确认、声纹删除确认。
-- **可插拔推理**：`InferenceFactory` 统一产出唤醒/指令/控制头/声纹四个引擎；`Demo*` 实现内置可运行，`Tflite*` 实现读取 `assets/models/` 模型，缺文件自动降级 Demo，业务代码零改动。
-- **delegate 降级**：AUTO/GPU/NNAPI/CPU，TFLite 侧按 GPU → NNAPI → CPU 逐档 try/catch 降级，设置页可手动切换，调试页显示实际生效档位。
-- **状态机 C1–C4**：C1 真退出（卸载模型 + 停麦克风 + 仅手动恢复 + 首次二次确认）；C2 退出识别保留唤醒；C3 暂停 30s 自动恢复；C4 恢复。
-- **执行层**：内嵌 ADB 为主、无障碍手势为备、最后只读提示；禁止注入/Hook/读内存。坐标按 1080×2340 基准换算。
-- **持久化**：Preferences DataStore 保存开关、模式、灵敏度、delegate、声纹开关与反馈；ADB 主机私钥保存在应用私有目录。
-- **宏与悬浮控制**：宏列表支持多选导出/导入、整包/WebDAV 备份、宏开关与编辑；声音加/减、单击/双击按“整条宏”绑定，触发时拦截系统原按键行为；宏编辑页延迟按步保存，并提供当前脚本统一覆盖（二次确认后批量修改）。
-- **安全**：C1 后无常驻拾音；`MANUAL_SILENT` 只认 `ManualResume` / `ExitGame`；埋点只记录事件名与模式维度，不记录音频或声纹向量。
+- **首页准备度**：悬浮窗 / 无障碍 / 麦克风 / ASR 模型诚实 checklist；未就绪禁止假装「语音运行中」。
+- **语音会话**：`VoiceSessionMachine` + 进程级 `VoiceCoordinator`；控制词仅「退出 / 暂停 / 继续」。
+- **ASR**：可插拔 `AsrEngine`（Vosk 候选）；`IntentLexicon` 将说法映射到 `macroId`。
+- **HUD**：`ControlOrbService` 安全角 Orb（Rail 状态占位，持续迭代）。
+- **录制**：`RecordStudio` 五段 Arm→Countdown→Capture→Review→Commit；坐标归一化。
+- **回放**：`PlaybackRouter`（自动 / 仅无障碍 / 仅特权）；M1 无障碍可用，特权为增强。
+- **安全**：语音真退出卸识别+停麦；强类型输入；不 Hook / 不读内存。
 
 ## 构建方式
 
@@ -23,8 +24,17 @@
 ./gradlew :app:testDevDebugUnitTest  # JVM 单测：状态机 / 坐标 / 词表 / ADB 命令边界
 ```
 
-flavor：`dev`（调试页可见）、`gray`、`release`（均隐藏调试页）。
-CI：任意分支 push 触发 `.github/workflows/build.yml`，上传带 commit sha 的 devDebug APK，并发布 prerelease Release。
+flavor：`dev`（调试页可见）、`gray`、`prod`（隐藏调试页）。
+
+**日常构建请在本地执行**（勿依赖每次 push 的 CI，以节省 GitHub Actions 额度）：
+
+```bash
+./gradlew :app:assembleDevDebug
+./gradlew :app:testDevDebugUnitTest
+```
+
+**CI 仅在发版时触发**：推送匹配 `v*` 的 tag（例如 `v0.2.0` / `v0.2.0-m1`），或在 Actions 里手动 `workflow_dispatch`。  
+Tag 构建会上传 APK 并以 **tag 名** 发布 Release（含 `-` 的 tag 标为 prerelease）。手动触发默认只上传 artifact，不发 Release。
 
 ## 模型替换说明
 

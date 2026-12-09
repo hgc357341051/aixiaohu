@@ -68,6 +68,10 @@
             android:foregroundServiceType="connectedDevice" />
 
         <service
+            android:name=".hud.ControlOrbService"
+            android:exported="false" />
+
+        <service
             android:name=".service.OverlayControlService"
             android:exported="false"
             android:foregroundServiceType="specialUse">
