@@ -187,10 +187,8 @@ object OverlayStore {
         if (_overlayEnabled.value == enabled) return
         _overlayEnabled.value = enabled
         schedulePersist()
-        val context = appContext ?: return
-        runCatching {
-            if (enabled) OverlayControlService.start(context) else OverlayControlService.stop(context)
-        }
+        // 总开关的唯一真相在 OverlayPinStore；AppContainer 的同步协程负责启停宿主服务。
+        runCatching { com.aixiaohuadb.overlay.OverlayPinStore.updatePrefs { it.copy(masterEnabled = enabled) } }
     }
 
     // ---------------- widgets ----------------
@@ -421,11 +419,7 @@ object OverlayStore {
 
     /** 创建/保存后服务未运行时自动拉起（仅前台调用方触发，满足 Android 12+ 限制） */
     fun ensureServicesRunning() {
-        // 用户主动关闭悬浮窗后，保存宏/创建按钮不得把悬浮层偷偷拉回来
-        if (!_overlayEnabled.value) return
-        val context = appContext ?: return
-        // 系统拒绝后台启动服务时不能带崩保存宏/创建按钮的整条 UI 流程
-        runCatching { OverlayControlService.start(context) }
+        // 悬浮窗宿主由 AppContainer 按 OverlayPinStore 开关同步启停；这里无需再拉起。
     }
 
     // ---------------- 内部 ----------------

@@ -62,6 +62,9 @@ fun RecordStudioScreen(
 
     val a11yEnabled = PermissionState.accessibilityEnabled(context)
     val a11yBound = VoiceAccessibilityService.instance != null
+    val adbStatus by container.adbClient.status.collectAsState()
+    val adbReady = adbStatus.phase == com.aixiaohuadb.adb.AdbPhase.CONNECTED
+    val canRecord = adbReady || (a11yEnabled && a11yBound)
 
     DisposableEffect(Unit) {
         container.recordStudio.bringToFrontHandler = { bringStudioToFront(context) }
@@ -84,7 +87,7 @@ fun RecordStudioScreen(
         ) == true
         if (auto) {
             activity.intent?.removeExtra(com.aixiaohuadb.di.AppContainer.EXTRA_AUTO_START_RECORD)
-            if (a11yEnabled && a11yBound && phase == RecordPhase.Arm) {
+            if (canRecord && phase == RecordPhase.Arm) {
                 val dm = context.resources.displayMetrics
                 container.recordStudio.start(scope, dm.widthPixels, dm.heightPixels)
             }
@@ -112,25 +115,25 @@ fun RecordStudioScreen(
         when (phase) {
             RecordPhase.Arm -> {
                 SectionCard(title = "预备") {
-                    ReadyRow("无障碍已开启", a11yEnabled)
-                    ReadyRow("无障碍服务已连接", a11yBound)
+                    ReadyRow("ADB 已连接（首选：旁路采集，完全不拦截触摸）", adbReady)
+                    ReadyRow("无障碍已开启并连接（备用：实时转发）", a11yEnabled && a11yBound)
                     Spacer(Modifier.height(Spacing.sm))
                     Text(
-                        "开始后倒计时 3 秒，随后全屏接管触摸：你在游戏里点的会记成步骤并转发给游戏。暂停=透传不记步。",
+                        if (adbReady) {
+                            "将使用 ADB 旁路采集：触摸直接到达游戏，同时被记录成步骤。屏幕上会出现录制条（暂停 / 完成 / 取消）。"
+                        } else {
+                            "ADB 未连接，将使用无障碍实时转发采集（兼容模式）。建议先在「ADB 链路」连接 ADB，录制最稳。"
+                        },
                         color = Muted,
                         style = MaterialTheme.typography.bodySmall,
                     )
                     Spacer(Modifier.height(Spacing.md))
                     PrimaryButton(
                         text = "开始录制",
-                        enabled = a11yEnabled,
+                        enabled = true,
                         onClick = {
-                            if (!a11yEnabled) {
-                                onToast("请先开启无障碍服务")
-                                return@PrimaryButton
-                            }
-                            if (!a11yBound) {
-                                onToast("无障碍已开但服务未连接，请回系统设置开关一次")
+                            if (!canRecord) {
+                                onToast("请先连接 ADB，或开启无障碍服务并确认已连接")
                                 return@PrimaryButton
                             }
                             val dm = context.resources.displayMetrics
@@ -163,7 +166,7 @@ fun RecordStudioScreen(
             RecordPhase.Capture -> {
                 SectionCard(title = "采集中") {
                     Text(
-                        if (draft.paused) "已暂停 · 触摸透传不记步" else "REC · 请在游戏内操作",
+                        if (draft.paused) "已暂停 · 不记步" else "REC · 请在游戏内操作（）",
                         color = if (draft.paused) Warn else Danger,
                         style = MaterialTheme.typography.titleMedium,
                     )
@@ -174,7 +177,7 @@ fun RecordStudioScreen(
                     )
                     Spacer(Modifier.height(Spacing.sm))
                     Text(
-                        "屏幕顶部有录制胶囊：暂停 / 完成 / 取消。也可在此结束。",
+                        draft.notice ?: "屏幕上有录制条：暂停 / 完成 / 取消。也可在此结束。",
                         color = Muted,
                         style = MaterialTheme.typography.bodySmall,
                     )
@@ -320,7 +323,7 @@ fun bringStudioToFront(context: android.content.Context) {
     val intent = Intent(context, MainActivity::class.java).apply {
         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         putExtra(
-            com.aixiaohuadb.service.OverlayControlService.EXTRA_START_ROUTE,
+            com.aixiaohuadb.overlay.OverlayHost.EXTRA_START_ROUTE,
             ROUTE_RECORD_STUDIO,
         )
     }

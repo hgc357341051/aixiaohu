@@ -44,7 +44,7 @@ import com.aixiaohuadb.ui.home.HomeReadyScreen
 import com.aixiaohuadb.ui.link.PrivilegedLinkScreen
 import com.aixiaohuadb.ui.record.RecordStudioScreen
 import com.aixiaohuadb.exec.MacroKeyTrigger
-import com.aixiaohuadb.service.OverlayControlService
+import com.aixiaohuadb.overlay.OverlayHost
 import com.aixiaohuadb.service.OverlayStore
 import com.aixiaohuadb.ui.macros.MacroEditorScreen
 import com.aixiaohuadb.ui.macros.MacroLibraryViewModel
@@ -52,7 +52,7 @@ import com.aixiaohuadb.ui.macros.MacrosScreen
 import com.aixiaohuadb.ui.mapping.MappingScreen
 import com.aixiaohuadb.ui.mapping.MappingViewModel
 import com.aixiaohuadb.ui.onboarding.OnboardingScreen
-import com.aixiaohuadb.ui.overlay.OverlayControlScreen
+import com.aixiaohuadb.ui.overlay.OverlayManageScreen
 import com.aixiaohuadb.ui.overlay.OverlayControlViewModel
 import com.aixiaohuadb.ui.permissions.PermissionsScreen
 import com.aixiaohuadb.ui.settings.SettingsScreen
@@ -113,13 +113,13 @@ fun AppNavHost(
     val intentEpoch = (context as? MainActivity)?.intentEpoch ?: 0
     LaunchedEffect(intentEpoch) {
         val activity = context as? android.app.Activity ?: return@LaunchedEffect
-        val route = activity.intent?.getStringExtra(OverlayControlService.EXTRA_START_ROUTE) ?: return@LaunchedEffect
+        val route = activity.intent?.getStringExtra(OverlayHost.EXTRA_START_ROUTE) ?: return@LaunchedEffect
         when (route) {
-            OverlayControlService.ROUTE_OVERLAY,
+            OverlayHost.ROUTE_OVERLAY,
             com.aixiaohuadb.ui.record.ROUTE_RECORD_STUDIO,
             -> navigateSafe(route) { launchSingleTop = true }
         }
-        activity.intent?.removeExtra(OverlayControlService.EXTRA_START_ROUTE)
+        activity.intent?.removeExtra(OverlayHost.EXTRA_START_ROUTE)
     }
 
     val navigateTab: (String) -> Unit = navigateTab@{ route ->
@@ -186,10 +186,12 @@ fun AppNavHost(
                 PermissionsScreen(
                     onBack = { nav.popBackStack() },
                     onGranted = {
-                        com.aixiaohuadb.service.OverlayControlService.refresh(context)
+                        OverlayHost.refresh(context.applicationContext)
                         nav.popBackStack()
                     },
                     onManualOnly = { nav.popBackStack() },
+                    showTabBar = true,
+                    onTab = navigateTab,
                 )
             }
             composable("home/{state}") {
@@ -307,7 +309,7 @@ fun AppNavHost(
             }
 
             composable("overlay") {
-                OverlayControlScreen(
+                OverlayManageScreen(
                     vm = overlayVm,
                     onBack = { nav.popBackStack() },
                     onTab = navigateTab,
@@ -336,7 +338,7 @@ fun AppNavHost(
                     onTab = navigateTab,
                     onStartAdbRecord = {
                         // 从链路页发起增强录制，随后切回游戏；延迟与服务处理保持一致�?
-                        com.aixiaohuadb.service.OverlayControlService.startAdbRecording(context)
+                        container.startRecordFromHud()
                         android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
                             (context as? Activity)?.moveTaskToBack(true)
                         }, 600L)

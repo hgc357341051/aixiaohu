@@ -21,7 +21,10 @@ import com.aixiaohuadb.playback.PlaybackRouter
 import com.aixiaohuadb.playback.StepExecutor
 import com.aixiaohuadb.recordstudio.RecordSession
 import com.aixiaohuadb.macro.MacroRepository
-import com.aixiaohuadb.hud.HudHostService
+import com.aixiaohuadb.overlay.OverlayHost
+import com.aixiaohuadb.overlay.OverlayPinStore
+import com.aixiaohuadb.overlay.PlaybackGate
+import com.aixiaohuadb.overlay.RunDispatcher
 import com.aixiaohuadb.ui.MainActivity
 import com.aixiaohuadb.ui.record.bringStudioToFront
 import android.content.Intent
@@ -68,8 +71,6 @@ import com.aixiaohuadb.recognition.ScriptAliasStore
 import com.aixiaohuadb.monitor.Telemetry
 import com.aixiaohuadb.service.ControlMode
 import com.aixiaohuadb.service.MacroResolver
-import com.aixiaohuadb.hud.HudAction
-import com.aixiaohuadb.service.OverlayControlService
 import com.aixiaohuadb.service.OverlayStore
 import com.aixiaohuadb.service.VoiceAccessibilityService
 import com.aixiaohuadb.service.VoiceForegroundService
@@ -89,7 +90,10 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -302,19 +306,31 @@ class AppContainer(private val context: Context) {
         privilegedAvailable = { privilegedInput.isAvailable.value },
     )
 
+    /**
+     * 录制：ADB `getevent` 旁路采集优先（完全不拦截触摸，手指直达游戏），
+     * ADB 不可用时退到无障碍实时转发采集。
+     */
     val recordStudio = RecordSession(
         sessionFactory = { listener ->
-            com.aixiaohuadb.recordstudio.AccessibilityCaptureSession(context, listener)
+            val a11y = com.aixiaohuadb.recordstudio.AccessibilityCaptureSession(context, listener)
+            val adb = if (adbClient.status.value.phase == AdbPhase.CONNECTED) {
+                com.aixiaohuadb.recordstudio.AdbGeteventCaptureSession(context, adbClient, scope, listener)
+            } else {
+                null
+            }
+            com.aixiaohuadb.recordstudio.PreferredCaptureSession(adb, a11y, listener)
         },
     ).also { session ->
-        session.onEnteredCapture = {
-            HudHostService.setRecordingChrome(context, true)
-        }
-        session.bringToFrontHandler = {
-            HudHostService.setRecordingChrome(context, false)
-            bringStudioToFront(context)
-        }
+        session.bringToFrontHandler = { bringStudioToFront(context) }
     }
+
+    /** 悬浮按钮/组合/脚本列表共用的串行执行队列。 */
+    val runDispatcher: RunDispatcher = RunDispatcher(
+        scope = scope,
+        runMacro = { id -> executeMacro(id) },
+        blockedReason = { if (recordStudio.isBusy()) "正在录制，暂不能运行脚本" else null },
+        comboOf = { id -> OverlayPinStore.comboById(id) },
+    )
 
     lateinit var voiceCoordinator: VoiceCoordinator
     lateinit var voiceRuntime: com.aixiaohuadb.voice.VoiceRuntime
@@ -566,7 +582,7 @@ class AppContainer(private val context: Context) {
         if (recordStudio.isBusy()) return
         val intent = Intent(context, MainActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
-            putExtra(OverlayControlService.EXTRA_START_ROUTE, "record_studio")
+            putExtra(OverlayHost.EXTRA_START_ROUTE, "record_studio")
             putExtra(EXTRA_AUTO_START_RECORD, true)
         }
         context.startActivity(intent)
@@ -593,45 +609,87 @@ class AppContainer(private val context: Context) {
         }
     }
 
+    /**
+     * 悬浮窗宿主启停：总开关开启，或 ADB 旁路录制需要录制条时运行；其余时间不常驻。
+     * 同时把旧版悬浮按钮一次性迁移为独立悬浮窗，并在脚本被删除后清理对应 pin。
+     */
+    private fun startOverlaySync() {
+        scope.launch {
+            combine(
+                OverlayPinStore.prefs.map { it.masterEnabled }.distinctUntilChanged(),
+                recordStudio.draft
+                    .map {
+                        it.phase == com.aixiaohuadb.recordstudio.RecordPhase.Capture &&
+                            it.captureKind == com.aixiaohuadb.recordstudio.CaptureKind.Adb
+                    }
+                    .distinctUntilChanged(),
+            ) { master, adbBar -> master || adbBar }
+                .distinctUntilChanged()
+                .collect { want ->
+                    if (want) OverlayHost.start(context) else OverlayHost.stop(context)
+                }
+        }
+        scope.launch {
+            OverlayStore.initialized.first { it }
+            if (!OverlayStore.restoreSucceeded.value) return@launch
+            if (!OverlayPinStore.prefs.value.migratedLegacy) {
+                OverlayStore.widgets.value
+                    .filter { it.enabled }
+                    .forEach { w ->
+                        if (OverlayStore.macros.value.any { it.macroId == w.macroId }) {
+                            OverlayPinStore.setMode(
+                                com.aixiaohuadb.overlay.PinTarget.Macro,
+                                w.macroId,
+                                com.aixiaohuadb.overlay.PinMode.Standalone,
+                            )
+                            OverlayPinStore.updatePosition(
+                                com.aixiaohuadb.overlay.OverlayPin.idFor(com.aixiaohuadb.overlay.PinTarget.Macro, w.macroId),
+                                w.fx,
+                                w.fy,
+                            )
+                        }
+                    }
+                val legacyEnabled = OverlayStore.overlayEnabled.value
+                OverlayPinStore.updatePrefs { it.copy(migratedLegacy = true, masterEnabled = legacyEnabled) }
+            }
+            OverlayStore.macros.collect { list ->
+                OverlayPinStore.prune(list.map { it.macroId }.toSet())
+            }
+        }
+    }
+
+    /**
+     * 语音会话与生命周期联动，保证"语音启动 → 通知/状态栏出现；退出 → 立刻消失"：
+     * 会话退出（C1）时关闭生命周期，生命周期被关闭时会话也退到 Off。
+     */
+    private fun startVoiceStatusSync() {
+        scope.launch {
+            var prev = voiceSessionMachine.state.value
+            voiceSessionMachine.state.collect { s ->
+                if (prev != VoiceSessionState.Off && s == VoiceSessionState.Off &&
+                    voiceLifecycle.state.value != VoiceLifecycleState.DISABLED
+                ) {
+                    voiceLifecycle.disable(VoiceStopReason.C1_EXIT)
+                }
+                prev = s
+            }
+        }
+        scope.launch {
+            voiceLifecycle.state.collect { life ->
+                if (life == VoiceLifecycleState.DISABLED &&
+                    voiceSessionMachine.state.value != VoiceSessionState.Off
+                ) {
+                    voiceCoordinator.exitVoice()
+                }
+            }
+        }
+    }
+
     fun initialize() {
         voiceCoordinator.start()
-        scope.launch {
-            HudHostService.actions.collect { action ->
-                when (action) {
-                    HudAction.Listen -> openListenSession()
-                    HudAction.Record -> startRecordFromHud()
-                    HudAction.RunCurrent -> {
-                        if (recordStudio.isBusy()) return@collect
-                        val fav = macroFavorites.ids.value.firstOrNull { id ->
-                            OverlayStore.macros.value.any { it.macroId == id && it.enabled }
-                        }
-                        val id = fav
-                            ?: OverlayStore.macros.value.firstOrNull { it.enabled }?.macroId
-                        if (id != null) scope.launch { executeMacro(id) }
-                    }
-                    HudAction.OpenApp -> {
-                        val intent = Intent(context, MainActivity::class.java).apply {
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
-                        }
-                        context.startActivity(intent)
-                    }
-                    is HudAction.RunFavorite -> {
-                        if (recordStudio.isBusy()) return@collect
-                        scope.launch { executeMacro(action.macroId) }
-                    }
-                }
-            }
-        }
-        scope.launch {
-            macroFavorites.ids.collect { ids ->
-                val labels = ids.map { id ->
-                    OverlayStore.macros.value.firstOrNull { it.macroId == id }?.name.orEmpty()
-                }
-                if (HudHostService.running.value) {
-                    HudHostService.setFavorites(context, ids, labels)
-                }
-            }
-        }
+        OverlayPinStore.init(context)
+        startOverlaySync()
+        startVoiceStatusSync()
         // 冷启动只读取持久化开关，绝不 pipeline.start / 麦克风 attach / 模型加载
         voiceLifecycle.restorePersistedState()
         refreshVoskModelStatus()
@@ -779,7 +837,7 @@ class AppContainer(private val context: Context) {
         val budget = executionBudgetMs(action.steps)
         // 回放期间悬浮球/指令按钮/面板只接收不到触摸，避免 ADB/无障碍点击落到自身窗口。
         // 用引用计数包裹全部手动链：宏卡片、悬浮按钮、按键映射共用同一道防误触闸门。
-        OverlayControlService.beginMacroPlayback()
+        val gateToken = PlaybackGate.begin(action.steps)
         try {
             return withContext(Dispatchers.IO) {
                 try {
@@ -793,7 +851,7 @@ class AppContainer(private val context: Context) {
                 }
             }
         } finally {
-            OverlayControlService.endMacroPlayback()
+            PlaybackGate.end(gateToken)
         }
     }
 

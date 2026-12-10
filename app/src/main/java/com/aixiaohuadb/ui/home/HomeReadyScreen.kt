@@ -71,17 +71,12 @@ fun HomeReadyScreen(
             QuietButton(text = "退出语音", onClick = onExitVoice)
             Spacer(Modifier.height(Spacing.sm))
             QuietButton(
-                text = "显示游戏内 Orb",
+                text = "显示游戏内悬浮窗",
                 onClick = {
-                    com.aixiaohuadb.hud.HudHostService.start(context.applicationContext)
-                    val ids = container.macroFavorites.ids.value
-                    val labels = ids.map { id ->
-                        com.aixiaohuadb.service.OverlayStore.macros.value
-                            .firstOrNull { it.macroId == id }?.name.orEmpty()
+                    com.aixiaohuadb.overlay.OverlayPinStore.updatePrefs {
+                        it.copy(masterEnabled = true, orbVisible = true)
                     }
-                    com.aixiaohuadb.hud.HudHostService.setFavorites(
-                        context.applicationContext, ids, labels,
-                    )
+                    com.aixiaohuadb.overlay.OverlayHost.start(context.applicationContext)
                 },
             )
         }

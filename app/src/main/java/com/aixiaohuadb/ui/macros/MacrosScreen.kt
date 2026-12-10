@@ -31,6 +31,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -43,7 +44,9 @@ import androidx.compose.ui.unit.dp
 import com.aixiaohuadb.domain.macro.MacroAdapter
 import com.aixiaohuadb.domain.macro.MacroDocument
 import com.aixiaohuadb.domain.macro.ScreenSpec
-import com.aixiaohuadb.macro.MacroFavoritesStore
+import com.aixiaohuadb.overlay.PinMode
+import com.aixiaohuadb.overlay.PinTarget
+import com.aixiaohuadb.ui.common.Segment
 import com.aixiaohuadb.service.MacroConfig
 import com.aixiaohuadb.ui.common.ConfirmDialog
 import com.aixiaohuadb.ui.common.PrimaryButton
@@ -75,7 +78,15 @@ fun MacrosScreen(
     onRecordNew: () -> Unit,
 ) {
     val macros by vm.macros.collectAsState()
-    val favorites by vm.favorites.collectAsState()
+    val pins by vm.pins.collectAsState()
+    val combos by vm.combos.collectAsState()
+    var tab by remember { mutableIntStateOf(0) }
+    var comboDraft by remember { mutableStateOf<ComboDraft?>(null) }
+    var deleteCombo by remember { mutableStateOf<com.aixiaohuadb.overlay.MacroCombo?>(null) }
+    fun modeOf(target: PinTarget, id: Long): PinMode =
+        pins.firstOrNull { it.target == target && it.targetId == id && it.visible }?.placement?.let {
+            if (it == com.aixiaohuadb.overlay.PinPlacement.Rail) PinMode.Rail else PinMode.Standalone
+        } ?: PinMode.None
     val aliases by vm.aliases.collectAsState()
     val state by vm.ui.collectAsState()
     val context = LocalContext.current
@@ -115,7 +126,7 @@ fun MacrosScreen(
 
     ScreenFrame(
         title = "宏",
-        subtitle = "录制 · 改步骤 · 语音说法 · 收藏到 Orb",
+        subtitle = "录制 · 改步骤 · 语音说法 · 悬浮窗按钮",
         activeTab = "macros",
         onTab = onTab,
         showBack = false,
@@ -142,9 +153,43 @@ fun MacrosScreen(
                 style = MaterialTheme.typography.bodySmall,
             )
         }
+        Spacer(Modifier.height(Spacing.sm))
+        Segment(
+            options = listOf("脚本 ", "组合 "),
+            selectedIndex = tab,
+            onSelect = { tab = it },
+        )
         Spacer(Modifier.height(Spacing.md))
 
-        if (filtered.isEmpty()) {
+        if (tab == 1) {
+            PrimaryButton(
+                text = "新建组合（连续运行多个脚本）",
+                onClick = { comboDraft = ComboDraft(null, "", emptyList()) },
+            )
+            Spacer(Modifier.height(Spacing.sm))
+            if (combos.isEmpty()) {
+                SectionCard(title = "还没有组合") {
+                    Text(
+                        "组合把多个脚本按顺序连起来，例如王者荣耀「换装」：打开衣橱 → 选皮肤 → 确认。可设为轨上或独立悬浮按钮，一键连续执行。",
+                        color = Muted,
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+            }
+            combos.forEach { combo ->
+                ComboRow(
+                    combo = combo,
+                    macros = macros,
+                    mode = modeOf(PinTarget.Combo, combo.id),
+                    onEdit = {
+                        comboDraft = ComboDraft(combo.id, combo.name, combo.items)
+                    },
+                    onDelete = { deleteCombo = combo },
+                    onMode = { vm.setComboPinMode(combo.id, it) },
+                )
+                Spacer(Modifier.height(Spacing.sm))
+            }
+        } else if (filtered.isEmpty()) {
             SectionCard(title = "还没有宏") {
                 Text(
                     "点「录制新宏」走预备→倒计时→采集→回看→保存。无特权也能用无障碍回放。",
@@ -158,10 +203,10 @@ fun MacrosScreen(
                 MacroRow(
                     macro = macro,
                     phrase = phrase,
-                    favorite = macro.macroId in favorites,
+                    mode = modeOf(PinTarget.Macro, macro.macroId),
                     onOpen = { sheetMacro = macro },
                     onToggleEnabled = { vm.setEnabled(macro.macroId, it) },
-                    onToggleFavorite = { vm.toggleFavorite(macro.macroId) },
+                    onMode = { vm.setMacroPinMode(macro.macroId, it) },
                 )
                 Spacer(Modifier.height(Spacing.sm))
             }
@@ -209,12 +254,6 @@ fun MacrosScreen(
                 phraseDraft = aliases.firstOrNull { it.macroId == macro.macroId }?.phrase
                     ?: macro.name
                 phraseMacro = macro
-                sheetMacro = null
-            }
-            SheetAction(
-                if (macro.macroId in favorites) "取消收藏" else "收藏到 Orb（最多 ${MacroFavoritesStore.MAX}）",
-            ) {
-                vm.toggleFavorite(macro.macroId)
                 sheetMacro = null
             }
             SheetAction("导出") {
@@ -275,10 +314,35 @@ fun MacrosScreen(
         )
     }
 
+    comboDraft?.let { draft ->
+        ComboEditorDialog(
+            initial = draft,
+            macros = macros,
+            onSave = {
+                vm.saveCombo(it.id, it.name, it.items)
+                comboDraft = null
+            },
+            onDismiss = { comboDraft = null },
+        )
+    }
+
+    deleteCombo?.let { combo ->
+        ConfirmDialog(
+            title = "删除组合",
+            text = "确定删除组合「${combo.name}」？其中的脚本不会被删除。",
+            confirmLabel = "删除",
+            onConfirm = {
+                vm.deleteCombo(combo.id)
+                deleteCombo = null
+            },
+            onCancel = { deleteCombo = null },
+        )
+    }
+
     deleteTarget?.let { macro ->
         ConfirmDialog(
             title = "删除宏",
-            text = "确定删除「${macro.name}」？说法与收藏会一并清理。",
+            text = "确定删除「${macro.name}」？说法与悬浮按钮会一并清理。",
             confirmLabel = "删除",
             onConfirm = {
                 onDelete(macro.macroId)
@@ -293,10 +357,10 @@ fun MacrosScreen(
 private fun MacroRow(
     macro: MacroConfig,
     phrase: String?,
-    favorite: Boolean,
+    mode: PinMode,
     onOpen: () -> Unit,
     onToggleEnabled: (Boolean) -> Unit,
-    onToggleFavorite: () -> Unit,
+    onMode: (PinMode) -> Unit,
 ) {
     Surface(
         shape = CardShape,
@@ -306,8 +370,8 @@ private fun MacroRow(
             .fillMaxWidth()
             .clickable(onClick = onOpen),
     ) {
+        Column(Modifier.padding(12.dp)) {
         Row(
-            modifier = Modifier.padding(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(modifier = Modifier.weight(1f)) {
@@ -330,16 +394,12 @@ private fun MacroRow(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            IconButton(onClick = onToggleFavorite) {
-                Icon(
-                    imageVector = Icons.Filled.Star,
-                    contentDescription = if (favorite) "取消收藏" else "收藏",
-                    tint = if (favorite) Brand else Muted.copy(alpha = 0.35f),
-                )
-            }
             Switch(checked = macro.enabled, onCheckedChange = onToggleEnabled)
             Icon(Icons.Filled.MoreVert, contentDescription = "更多", tint = Muted)
             Spacer(Modifier.width(4.dp))
+        }
+        Spacer(Modifier.height(8.dp))
+        PinModeSelector(mode, onMode)
         }
     }
 }

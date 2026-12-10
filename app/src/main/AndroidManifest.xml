@@ -68,21 +68,23 @@
             android:foregroundServiceType="connectedDevice" />
 
         <service
-            android:name=".hud.HudHostService"
+            android:name=".overlay.OverlayHostService"
             android:exported="false"
             android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="game_hud_orb" />
+                android:value="game_overlay_host" />
         </service>
 
         <service
-            android:name=".service.OverlayControlService"
-            android:exported="false"
-            android:foregroundServiceType="specialUse">
-            <property
-                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="overlay_control" />
+            android:name=".service.VoiceTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_overlay_controller_silhouette"
+            android:label="小胡语音"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
         </service>
 
         <service

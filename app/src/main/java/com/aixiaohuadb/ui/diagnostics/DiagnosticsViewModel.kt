@@ -7,7 +7,8 @@ import com.aixiaohuadb.adb.AdbEndpointStore
 import com.aixiaohuadb.adb.AdbPhase
 import com.aixiaohuadb.di.AppContainer
 import com.aixiaohuadb.monitor.Diagnostics
-import com.aixiaohuadb.service.OverlayControlService
+import com.aixiaohuadb.overlay.OverlayHost
+import com.aixiaohuadb.overlay.OverlayPinStore
 import com.aixiaohuadb.service.OverlayStore
 import com.aixiaohuadb.util.PermissionState
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -55,11 +56,11 @@ class DiagnosticsViewModel(
     }
 
     private fun restartOverlay() {
-        if (!OverlayStore.overlayEnabled.value) {
-            _ui.update { it.copy(message = "悬浮总开关处于关闭状态，请先在「悬浮控制」里开启后再重启服务。") }
+        if (!OverlayPinStore.prefs.value.masterEnabled) {
+            _ui.update { it.copy(message = "悬浮总开关处于关闭状态，请先在「悬浮窗管理」里开启后再重启服务。") }
             return
         }
-        OverlayControlService.refresh(context)
+        OverlayHost.refresh(context)
         _ui.update { it.copy(message = "已请求重启悬浮服务；服务启动是异步的，若下方仍显示未运行请稍后点「重新检测」。") }
     }
 
@@ -74,8 +75,8 @@ class DiagnosticsViewModel(
         return DiagnosticSnapshot(
             overlayGranted = PermissionState.overlayGranted(context),
             accessibilityGranted = PermissionState.accessibilityEnabled(context),
-            overlayEnabled = OverlayStore.overlayEnabled.value,
-            overlayServiceRunning = OverlayControlService.isRunning(),
+            overlayEnabled = OverlayPinStore.prefs.value.masterEnabled,
+            overlayServiceRunning = OverlayHost.isRunning(),
             micGranted = PermissionState.micGranted(context),
             batteryIgnored = PermissionState.batteryOptimizationIgnored(context),
             voiceState = container.voiceLifecycle.state.value.name,

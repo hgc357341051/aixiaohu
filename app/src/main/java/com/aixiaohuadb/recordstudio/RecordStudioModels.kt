@@ -20,7 +20,11 @@ data class RecordStudioDraft(
     val elapsedMs: Long = 0L,
     val paused: Boolean = false,
     val error: String? = null,
+    /** 非致命提示（例如 ADB 采集降级）。 */
+    val notice: String? = null,
     val screenW: Int = 0,
     val screenH: Int = 0,
     val rotation: Int = 0,
+    /** 采集进入 Capture 后的实际方式；悬浮窗据此决定是否显示控制条。 */
+    val captureKind: CaptureKind = CaptureKind.None,
 )

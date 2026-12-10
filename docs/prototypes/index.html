@@ -146,6 +146,24 @@
     font-weight: 700; letter-spacing: .05em;
   }
   .peek { display: flex; flex-direction: column; gap: 6px; }
+  .panel {
+    width: 210px; max-height: 260px; overflow-y: auto; background: var(--hud-bg); border: 1px solid var(--hud-accent);
+    border-radius: 16px; padding: 8px; display: grid; grid-template-columns: 1fr 1fr; gap: 6px;
+  }
+  .panel h4 { grid-column: 1 / -1; margin: 4px 2px 0; font-size: 11px; color: #9fb0c3; font-weight: 500; }
+  .panel button { height: 36px; border-radius: 10px; border: 0; color: #fff; font: inherit; font-size: 12px; background: #243447; }
+  .pin {
+    width: 52px; height: 52px; border-radius: 50%; border: 1px solid #ffffff55; color: #fff; font: inherit;
+    font-size: 12px; font-weight: 700; background: #3e63dd; cursor: pointer;
+  }
+  .voicechip {
+    position: absolute; top: 34px; left: 50%; transform: translateX(-50%); background: rgba(11,18,32,.85);
+    color: #fff; font-size: 11px; padding: 3px 10px; border-radius: 12px;
+  }
+  .seg3 { display: flex; gap: 4px; margin-top: 6px; }
+  .seg3 span { flex: 1; text-align: center; font-size: 11px; padding: 4px 0; border-radius: 8px; border: 1px solid var(--line); }
+  .seg3 span.on { background: #17c9a3; color: #fff; border-color: #17c9a3; }
+  .switch-row { display: flex; justify-content: space-between; padding: 6px 0; font-size: 13px; border-bottom: 1px solid var(--line); }
   .setting-card {
     margin-top: 12px; padding: 12px; border: 1px solid var(--line); border-radius: 14px; background: #fff;
   }
@@ -162,7 +180,8 @@
   <button data-view="home" class="active">首页</button>
   <button data-view="macros">宏库</button>
   <button data-view="record">录制</button>
-  <button data-view="hud">游戏内 HUD</button>
+  <button data-view="hud">游戏内悬浮窗</button>
+  <button data-view="overlay">悬浮窗管理</button>
   <button data-view="settings">设置</button>
 </nav>
 <p id="caption">准备度 checklist 诚实显示缺口；未就绪不假装语音运行中。</p>
@@ -182,7 +201,7 @@
       </div>
       <button class="btn">开听</button>
       <button class="btn ghost">录制新宏</button>
-      <button class="btn ghost">显示游戏内 Orb</button>
+      <button class="btn ghost">显示游戏内悬浮窗</button>
     </div>
     <div class="tabbar"><div class="on">首页</div><div>宏</div><div>设置</div></div>
   </div>
@@ -193,14 +212,26 @@
     <div class="screen">
       <div class="brand">小胡</div>
       <h2>宏</h2>
-      <p class="muted">列表 + 底栏操作。无 14 槽、无按键混装。</p>
+      <p class="muted">脚本 / 组合两个页签；每个脚本自带悬浮窗三态。无 14 槽、无按键混装。</p>
       <button class="btn">录制新宏</button>
-      <div class="macro-row"><span>开局连招</span><span>★ · 12 步</span></div>
-      <div class="macro-row"><span>自动拾取</span><span>5 步</span></div>
+      <div class="seg3"><span class="on">脚本 3</span><span>组合 1</span></div>
+      <div class="macro-row" style="display:block">
+        <div style="display:flex;justify-content:space-between"><span>打开衣橱</span><span>5 步</span></div>
+        <div class="seg3"><span>不显示</span><span>轨上</span><span class="on">独立</span></div>
+      </div>
+      <div class="macro-row" style="display:block">
+        <div style="display:flex;justify-content:space-between"><span>选皮肤</span><span>4 步</span></div>
+        <div class="seg3"><span>不显示</span><span class="on">轨上</span><span>独立</span></div>
+      </div>
+      <div class="macro-row" style="display:block">
+        <div style="display:flex;justify-content:space-between"><span>自动拾取</span><span>5 步</span></div>
+        <div class="seg3"><span class="on">不显示</span><span>轨上</span><span>独立</span></div>
+      </div>
       <div class="sheet">
-        <div style="font-weight:700;margin-bottom:6px">开局连招</div>
-        <button>运行</button><button>编辑</button><button>说法</button>
-        <button>收藏</button><button>导出</button><button>删除</button>
+        <div style="font-weight:700;margin-bottom:6px">组合：换装一套</div>
+        <div class="step"><span>1. 打开衣橱</span><span>间隔 0.5s</span></div>
+        <div class="step"><span>2. 选皮肤</span><span>间隔 0.3s</span></div>
+        <div class="step"><span>3. 确认</span><span></span></div>
       </div>
     </div>
     <div class="tabbar"><div>首页</div><div class="on">宏</div><div>设置</div></div>
@@ -212,7 +243,7 @@
     <div class="screen">
       <div class="brand">小胡</div>
       <h2>录制会话</h2>
-      <p class="muted">预备 → 倒计时 → 采集 → 回看 → 保存。默认无障碍通道。</p>
+      <p class="muted">预备 → 倒计时 → 采集 → 回看 → 保存。首选 ADB 旁路采集：触摸直达游戏；ADB 不可用才降级无障碍实时转发。</p>
       <div class="countdown">3</div>
       <p class="muted" style="text-align:center">回到游戏准备操作…</p>
       <div class="steps">
@@ -231,18 +262,47 @@
   <div class="phone hud hidden" data-panel="hud">
     <div class="game">
       <div class="statusbar"><span>对局中</span><span>HUD</span></div>
-      <div class="recbar"><span class="dot"></span> REC 00:12 · 5 步 <button>暂停</button><button>完成</button></div>
+      <div class="recbar"><span class="dot"></span> ADB 录制 00:12 · 5 步 <button>暂停</button><button>完成</button><button>取消</button></div>
+      <div class="voicechip">● 聆听中</div>
+      <button class="pin" style="position:absolute;left:18px;top:150px">衣橱</button>
+      <button class="pin" style="position:absolute;left:18px;top:215px;background:#e5484d">■</button>
       <div class="hud-stack">
-        <div class="peek"><button>1</button><button>2</button></div>
-        <div class="rail">
-          <button title="听">听</button>
-          <button title="录">录</button>
-          <button title="跑">跑</button>
-          <button title="App">App</button>
+        <div class="panel">
+          <button style="background:#e5484d">录制</button><button style="background:#3e63dd">语音</button>
+          <button style="background:#1bb89a">脚本列表</button><button style="background:#8e4ec6">编辑布局</button>
+          <button>打开小胡</button><button style="background:#d9480f">停止脚本</button>
+          <h4>轨上脚本</h4>
+          <button>选皮肤</button><button style="background:#4b3b7a">换装一套</button>
+          <button>#1 确认</button><button>自动拾取</button>
         </div>
         <button class="orb">胡</button>
       </div>
     </div>
+  </div>
+
+  <!-- OVERLAY MANAGE -->
+  <div class="phone hidden" data-panel="overlay">
+    <div class="statusbar"><span>9:41</span><span>悬浮窗管理</span></div>
+    <div class="screen">
+      <div class="brand">小胡</div>
+      <h2>悬浮窗管理</h2>
+      <p class="muted">总开关 + 每个窗口各自开关；每个脚本/组合一个按钮。</p>
+      <div class="setting-card">
+        <div class="switch-row"><span>总开关</span><span class="ok">开</span></div>
+        <div class="switch-row"><span>Orb 控制球</span><span class="ok">开</span></div>
+        <div class="switch-row"><span>录制控制条</span><span class="ok">开</span></div>
+        <div class="switch-row"><span>语音状态条</span><span class="ok">开</span></div>
+      </div>
+      <div class="setting-card">
+        <h3>脚本悬浮窗（3）</h3>
+        <div class="switch-row"><span>打开衣橱 · 独立 · 52dp</span><span class="ok">显示中</span></div>
+        <div class="switch-row"><span>选皮肤 · 轨上</span><span class="ok">显示中</span></div>
+        <div class="switch-row"><span>换装一套（组合）· 轨上</span><span class="bad">已隐藏</span></div>
+        <p class="muted">改独立 · 上移 · 下移 · 大小 · 颜色 · 改名 · 移除</p>
+        <button class="btn ghost">进入布局编辑</button>
+      </div>
+    </div>
+    <div class="tabbar"><div>首页</div><div>宏</div><div class="on">设置</div></div>
   </div>
 
   <!-- SETTINGS -->
@@ -251,7 +311,7 @@
     <div class="screen">
       <div class="brand">小胡</div>
       <h2>设置</h2>
-      <p class="muted">模型 · HUD · 增强注入 · 权限。备份在高级。</p>
+      <p class="muted">模型 · 悬浮窗管理 · 增强注入 · 权限。备份在高级。</p>
       <div class="setting-card">
         <h3>语音模型</h3>
         <p class="muted">过渡：Vosk small-cn · 下一代：Sherpa Zipformer</p>
@@ -278,9 +338,10 @@
 <script>
   const captions = {
     home: '准备度 checklist 诚实显示缺口；未就绪禁止假装语音运行中。',
-    macros: '宏详情底栏聚合操作；废除 14 槽与按键混装。',
-    record: '唯一 RecordSession；Review 只在 App；默认无障碍通道。',
-    hud: '单一 HudHost：Orb + 竖轨听/录/跑/App + 收藏 Peek；无大面板。',
+    macros: '每个脚本三态：不显示 / 轨上 / 独立；组合页签把多个脚本按间隔串起来（王者荣耀换装）。',
+    record: '唯一 RecordSession；ADB getevent 旁路采集，触摸不被拦截；Review 只在 App。',
+    hud: 'OverlayHost：Orb + 可滚动面板 + 每个脚本独立按钮 + 录制条 + 语音状态条；横竖屏自适应。',
+    overlay: '总开关与各窗口开关；每个按钮可调放置/顺序/大小/颜色/名称；游戏内长按 Orb 进入布局编辑。',
     settings: '增强注入三态诚实；回放策略驱动真实执行链；无 Shizuku 假文案。'
   };
   const nav = document.getElementById('nav');

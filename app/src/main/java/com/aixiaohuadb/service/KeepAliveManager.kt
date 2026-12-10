@@ -12,7 +12,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
- * 合规自研保活锚点：以 OverlayControlService（specialUse FGS）作为常驻宿主。
+ * 合规自研保活锚点：以 OverlayHostService（specialUse FGS）作为常驻宿主。
  *
  * 设计边界：
  * - 不读包名、不读前台状态，只依赖“用户总开关 + 悬浮窗权限”；
@@ -53,13 +53,14 @@ object KeepAliveManager {
     /** 幂等对齐：只在需要时拉起，绝不刷新已运行的服务 */
     fun sync() {
         val context = appContext ?: return
-        if (!OverlayStore.overlayEnabled.value) return
+        val prefs = com.aixiaohuadb.overlay.OverlayPinStore.prefs.value
+        if (!prefs.masterEnabled) return
         if (!Settings.canDrawOverlays(context)) return
-        if (OverlayControlService.isRunning()) return
+        if (com.aixiaohuadb.overlay.OverlayHost.isRunning()) return
         Log.d(TAG, "overlay service not running, start")
         // 启动失败必须可观测：Android 12+ 后台 startForegroundService 会被系统拒绝，
         // 静默吞掉会让"保活看似开启实则没起"无法定位。这里用 Log.e 明确标注。
-        runCatching { OverlayControlService.start(context) }
+        runCatching { com.aixiaohuadb.overlay.OverlayHost.start(context) }
             .onFailure { Log.e(TAG, "start overlay service failed (可能违反后台 FGS 启动限制)", it) }
     }
 

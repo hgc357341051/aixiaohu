@@ -5,6 +5,10 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.aixiaohuadb.di.AppContainer
+import com.aixiaohuadb.overlay.ComboItem
+import com.aixiaohuadb.overlay.OverlayPinStore
+import com.aixiaohuadb.overlay.PinMode
+import com.aixiaohuadb.overlay.PinTarget
 import com.aixiaohuadb.service.MacroTransferManager
 import com.aixiaohuadb.service.OverlayStore
 import kotlinx.coroutines.Dispatchers
@@ -36,7 +40,8 @@ class MacroLibraryViewModel(
     val ui: StateFlow<MacroLibraryUiState> = _ui.asStateFlow()
 
     val macros = OverlayStore.macros
-    val favorites = container.macroFavorites.ids
+    val pins = OverlayPinStore.pins
+    val combos = OverlayPinStore.combos
     val aliases = container.scriptAliasStore.aliases
 
     fun setQuery(q: String) = _ui.update { it.copy(query = q) }
@@ -50,8 +55,21 @@ class MacroLibraryViewModel(
         }
     }
 
-    fun toggleFavorite(macroId: Long) {
-        container.macroFavorites.toggle(macroId)
+    fun setMacroPinMode(macroId: Long, mode: PinMode) {
+        OverlayPinStore.setMode(PinTarget.Macro, macroId, mode)
+    }
+
+    fun setComboPinMode(comboId: Long, mode: PinMode) {
+        OverlayPinStore.setMode(PinTarget.Combo, comboId, mode)
+    }
+
+    fun saveCombo(id: Long?, name: String, items: List<ComboItem>) {
+        OverlayPinStore.saveCombo(id, name, items)
+        _ui.update { it.copy(ok = true, message = "已保存组合「$name」") }
+    }
+
+    fun deleteCombo(id: Long) {
+        OverlayPinStore.deleteCombo(id)
     }
 
     fun phraseOf(macroId: Long): String =

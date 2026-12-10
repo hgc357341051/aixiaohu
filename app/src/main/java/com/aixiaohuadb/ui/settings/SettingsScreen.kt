@@ -70,7 +70,7 @@ fun SettingsScreen(
             if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
                 permissionRevision++
                 // 从系统设置授权返回后立即让服务重建悬浮件，避免"授权了但球不回来"
-                com.aixiaohuadb.service.OverlayControlService.refresh(context)
+                com.aixiaohuadb.overlay.OverlayHost.refresh(context.applicationContext)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)

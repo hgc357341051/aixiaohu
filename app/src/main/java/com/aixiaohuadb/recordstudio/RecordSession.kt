@@ -9,11 +9,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * 唯一录制会话（App「录制」与 HudHost「录」同事）。
+ * 唯一录制会话（App「录制」与悬浮窗「录」共用）。
  * Idle → Arming → Countdown → Capturing ⇄ Paused → Review → Idle
  */
 class RecordSession(
@@ -38,15 +39,16 @@ class RecordSession(
 
     private val captureListener = object : CaptureListener {
         override fun onStep(step: MacroStep) {
-            val cur = _draft.value
-            if (cur.phase != RecordPhase.Capture || cur.paused) return
-            _draft.value = cur.copy(steps = cur.steps + step)
+            _draft.update { cur ->
+                if (cur.phase != RecordPhase.Capture || cur.paused) cur
+                else cur.copy(steps = cur.steps + step)
+            }
         }
 
         override fun onTick(elapsedMs: Long, stepCount: Int) {
-            val cur = _draft.value
-            if (cur.phase != RecordPhase.Capture) return
-            _draft.value = cur.copy(elapsedMs = elapsedMs)
+            _draft.update { cur ->
+                if (cur.phase != RecordPhase.Capture) cur else cur.copy(elapsedMs = elapsedMs)
+            }
         }
 
         override fun onFinishRequested() {
@@ -65,6 +67,10 @@ class RecordSession(
             captureSession = null
             setPhase(RecordStudioDraft(phase = RecordPhase.Arm, error = message))
             bringToFrontHandler?.invoke()
+        }
+
+        override fun onNotice(message: String) {
+            _draft.update { it.copy(notice = message) }
         }
     }
 
@@ -112,6 +118,7 @@ class RecordSession(
                 phase = RecordPhase.Countdown,
                 countdownSec = countdownSeconds,
                 error = null,
+                notice = null,
                 steps = emptyList(),
                 elapsedMs = 0L,
                 paused = false,
@@ -120,10 +127,10 @@ class RecordSession(
         countdownJob = scope.launch {
             try {
                 for (left in countdownSeconds downTo 1) {
-                    _draft.value = _draft.value.copy(countdownSec = left)
+                    _draft.update { it.copy(countdownSec = left) }
                     delay(1_000)
                 }
-                _draft.value = _draft.value.copy(countdownSec = 0)
+                _draft.update { it.copy(countdownSec = 0) }
                 beginCapture()
             } finally {
                 starting.set(false)
@@ -132,15 +139,16 @@ class RecordSession(
         return true
     }
 
-    fun beginCapture(): Boolean {
+    suspend fun beginCapture(): Boolean {
         val session = captureSession ?: sessionFactory(captureListener).also { captureSession = it }
         val ok = session.start()
         if (!ok) {
             captureSession = null
+            val previousError = _draft.value.error
             setPhase(
                 RecordStudioDraft(
                     phase = RecordPhase.Arm,
-                    error = "无法开始录制：请确认无障碍已开启且服务已连接",
+                    error = previousError ?: "无法开始录制：请连接 ADB，或开启无障碍并确认服务已连接",
                 ),
             )
             return false
@@ -153,6 +161,7 @@ class RecordSession(
                 steps = emptyList(),
                 elapsedMs = 0L,
                 paused = false,
+                captureKind = session.kind,
             ),
         )
         onEnteredCapture?.invoke()
@@ -162,7 +171,7 @@ class RecordSession(
     fun togglePause(): Boolean {
         if (_draft.value.phase != RecordPhase.Capture) return false
         val paused = captureSession?.pauseOrResume() ?: return false
-        _draft.value = _draft.value.copy(paused = paused)
+        _draft.update { it.copy(paused = paused) }
         return paused
     }
 
@@ -182,12 +191,13 @@ class RecordSession(
                 steps = steps,
                 countdownSec = 0,
                 paused = false,
+                captureKind = CaptureKind.None,
             ),
         )
     }
 
     fun updateReview(name: String, phrase: String) {
-        _draft.value = _draft.value.copy(name = name, phrase = phrase)
+        _draft.update { it.copy(name = name, phrase = phrase) }
     }
 
     fun discard() {

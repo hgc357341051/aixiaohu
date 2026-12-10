@@ -204,11 +204,7 @@ object BackupManager {
     private suspend fun applySnapshot(context: Context, snapshot: OverlayBackupSnapshot) {
         OverlayStore.replaceFromBackup(snapshot)
         OverlayStore.persistNow()
-        if (snapshot.overlayEnabled) {
-            OverlayControlService.start(context)
-        } else {
-            OverlayControlService.stop(context)
-        }
+        com.aixiaohuadb.overlay.OverlayPinStore.updatePrefs { it.copy(masterEnabled = snapshot.overlayEnabled) }
     }
 
     private fun displayName(context: Context, uri: Uri, index: Int): String = runCatching {
