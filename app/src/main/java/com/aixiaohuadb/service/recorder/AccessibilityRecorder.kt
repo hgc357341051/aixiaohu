@@ -181,7 +181,6 @@ class AccessibilityRecorder(
         gestureDownAt = timeMs
         gestureSamples.clear()
         gestureSamples += floatArrayOf(x, y)
-        forwarder?.begin(x, y)
     }
 
     private fun handleMove(x: Float, y: Float) {
@@ -190,14 +189,12 @@ class AccessibilityRecorder(
         if (last == null || hypot((x - last[0]).toDouble(), (y - last[1]).toDouble()) >= 3.0) {
             gestureSamples += floatArrayOf(x, y)
         }
-        forwarder?.move(x, y)
     }
 
     private fun handleUp(x: Float, y: Float, timeMs: Long) {
         if (!running || !gestureActive) return
         gestureActive = false
         gestureSamples += floatArrayOf(x, y)
-        forwarder?.end(x, y)
         val step = buildStep(timeMs) ?: return
         val gap = (gestureDownAt - lastEndMs).coerceIn(0L, 90_000L)
         // 本库语义：步骤的 delayBeforeMs 在回放时落在「该步之后」，所以这次与上一步的间隔挂在上一步上。
@@ -205,6 +202,7 @@ class AccessibilityRecorder(
             steps[steps.lastIndex] = withDelay(steps.last(), gap)
         }
         lastEndMs = timeMs
+        forwarder?.replay(gestureSamples, (timeMs - gestureDownAt).coerceAtLeast(0L))
         steps += step
         listener.onStep(step)
         listener.onTick(SystemClock.uptimeMillis() - startedAtMs, steps.size)
@@ -249,44 +247,29 @@ class AccessibilityRecorder(
     }
 
     /**
-     * 实时转发：把真实手指的按下/移动/抬起以 willContinue 笔画逐段注入。
-     * 录制层在注入期间保持 NOT_TOUCHABLE，注入不会再命中录制层，也就没有回灌。
+     * 抬手后回放：真实手势结束的瞬间，录制层改为 NOT_TOUCHABLE，再把整段手势（含原始时长与轨迹）
+     * 用无障碍注入给游戏。注入期间录制层不可触摸，注入不会命中录制层，也就没有回灌。
+     *
+     * 为什么不「按下即转发」：手势进行中改 flag 会让系统给录制层发 ACTION_CANCEL，
+     * 滑动/长按会被截成一次点击。ADB 旁路采集才是零延迟路径；本通道只作兜底。
      */
     private inner class LiveForwarder {
         private var job: Job? = null
 
-        @Volatile
-        private var targetX = 0f
-
-        @Volatile
-        private var targetY = 0f
-
-        @Volatile
-        private var ended = false
-
-        /** 每次 begin/abort 递增；旧协程的收尾只在代数仍一致时才恢复触摸，避免覆盖新手势。 */
+        /** 每次 replay/abort 递增；只有最新一次的收尾才恢复触摸，避免提前把触摸放回录制层。 */
         private var generation = 0
 
-        fun begin(x: Float, y: Float) {
-            job?.cancel()
+        fun replay(samples: List<FloatArray>, durationMs: Long) {
+            if (samples.isEmpty()) return
+            val previous = job
             generation++
             val mine = generation
-            targetX = x
-            targetY = y
-            ended = false
             setTouchable(false)
-            job = scope.launch { stream(x, y, mine) }
-        }
-
-        fun move(x: Float, y: Float) {
-            targetX = x
-            targetY = y
-        }
-
-        fun end(x: Float, y: Float) {
-            targetX = x
-            targetY = y
-            ended = true
+            val copy = samples.map { it.copyOf() }
+            job = scope.launch {
+                previous?.join()
+                play(copy, durationMs, mine)
+            }
         }
 
         fun abort() {
@@ -295,54 +278,15 @@ class AccessibilityRecorder(
             generation++
         }
 
-        private suspend fun stream(startX: Float, startY: Float, mine: Int) {
-            val svc = service ?: run {
-                setTouchable(!paused)
-                return
-            }
-            var stroke: GestureDescription.StrokeDescription? = null
-            var lastX = startX
-            var lastY = startY
+        private suspend fun play(samples: List<FloatArray>, durationMs: Long, mine: Int) {
             try {
-                // 等窗口 flag 生效，否则第一段注入会被录制层吃回
+                val svc = service ?: return
+                // 等窗口 flag 生效，否则注入会被录制层吃回
                 delay(SETTLE_MS)
-                while (true) {
-                    val finishing = ended
-                    val nx = targetX
-                    val ny = targetY
-                    if (stroke != null && !finishing && abs(nx - lastX) < 1f && abs(ny - lastY) < 1f) {
-                        delay(POLL_MS)
-                        continue
-                    }
-                    val path = segment(lastX, lastY, nx, ny)
-                    val previous = stroke
-                    val next = if (previous == null) {
-                        GestureDescription.StrokeDescription(path, 0L, FIRST_MS, !finishing)
-                    } else {
-                        previous.continueStroke(path, 0L, MOVE_MS, !finishing)
-                    }
-                    if (!dispatch(svc, next)) {
-                        stroke = null
-                        break
-                    }
-                    stroke = next
-                    lastX = nx
-                    lastY = ny
-                    if (finishing) {
-                        stroke = null
-                        break
-                    }
-                }
+                val path = pathOf(samples)
+                val duration = durationMs.coerceIn(MIN_REPLAY_MS, GestureDescription.getMaxGestureDuration())
+                dispatch(svc, GestureDescription.StrokeDescription(path, 0L, duration))
             } finally {
-                // 被取消/中断时手指可能仍按在游戏上，必须补一段结束笔画，避免触摸卡住
-                val pending = stroke
-                if (pending != null && pending.willContinue()) {
-                    withContext(NonCancellable) {
-                        runCatching {
-                            dispatch(svc, pending.continueStroke(segment(lastX, lastY, lastX, lastY), 0L, FIRST_MS, false))
-                        }
-                    }
-                }
                 withContext(NonCancellable + Dispatchers.Main.immediate) {
                     if (mine == generation) setTouchable(!paused)
                 }
@@ -373,24 +317,27 @@ class AccessibilityRecorder(
         }
 
         /** 零长度路径部分 ROM 会拒绝，统一补 1px。 */
-        private fun segment(fx: Float, fy: Float, tx: Float, ty: Float): Path {
+        private fun pathOf(samples: List<FloatArray>): Path {
             val (w, h) = DisplaySize.current(context)
             val maxX = (w - 1).coerceAtLeast(0).toFloat()
             val maxY = (h - 1).coerceAtLeast(0).toFloat()
-            val sx = fx.coerceIn(0f, maxX)
-            val sy = fy.coerceIn(0f, maxY)
-            var ex = tx.coerceIn(0f, maxX)
-            val ey = ty.coerceIn(0f, maxY)
-            if (abs(ex - sx) < 1f && abs(ey - sy) < 1f) {
-                ex = if (sx + 1f <= maxX) sx + 1f else sx - 1f
+            val first = samples.first()
+            val sx = first[0].coerceIn(0f, maxX)
+            val sy = first[1].coerceIn(0f, maxY)
+            val path = Path().apply { moveTo(sx, sy) }
+            var drew = false
+            samples.drop(1).forEach { p ->
+                val x = p[0].coerceIn(0f, maxX)
+                val y = p[1].coerceIn(0f, maxY)
+                path.lineTo(x, y)
+                if (abs(x - sx) >= 1f || abs(y - sy) >= 1f) drew = true
             }
-            return Path().apply {
-                moveTo(sx, sy)
-                lineTo(ex, ey)
+            if (!drew) {
+                path.lineTo(if (sx + 1f <= maxX) sx + 1f else sx - 1f, sy)
             }
+            return path
         }
     }
-
     private fun setTouchable(touchable: Boolean) {
         val params = overlayParams ?: return
         val view = overlay ?: return
@@ -501,9 +448,9 @@ class AccessibilityRecorder(
             textSize = 11f
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
-            minWidth = dp(52f)
+            minWidth = dp(40f)
             minHeight = dp(40f)
-            setPadding(dp(10f), 0, dp(10f), 0)
+            setPadding(dp(6f), 0, dp(6f), 0)
             background = GradientDrawable().apply {
                 cornerRadius = dp(12f).toFloat()
                 setColor(if (primary) 0xFF17C9A3.toInt() else 0xFF16202E.toInt())
@@ -530,7 +477,7 @@ class AccessibilityRecorder(
                     textSize = 11f
                     maxLines = 1
                     tag = "record_label"
-                    setPadding(0, 0, dp(8f), 0)
+                    setPadding(0, 0, dp(6f), 0)
                 },
             )
             addView(
@@ -538,14 +485,14 @@ class AccessibilityRecorder(
                     tag = "record_pause"
                     layoutParams = LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT, dp(40f),
-                    ).apply { rightMargin = dp(8f) }
+                    ).apply { rightMargin = dp(4f) }
                 },
             )
             addView(
                 chipButton("完成", primary = true) { listener.onFinishRequested() }.apply {
                     layoutParams = LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT, dp(40f),
-                    ).apply { rightMargin = dp(8f) }
+                    ).apply { rightMargin = dp(4f) }
                 },
             )
             addView(
@@ -557,7 +504,7 @@ class AccessibilityRecorder(
                     setTextColor(0xFFEF4444.toInt())
                     textSize = 16f
                     gravity = Gravity.CENTER
-                    minWidth = dp(40f)
+                    minWidth = dp(32f)
                     minHeight = dp(40f)
                     setOnClickListener { listener.onCancelRequested() }
                 },
@@ -714,8 +661,6 @@ class AccessibilityRecorder(
         const val TAG = "AccessibilityRecorder"
         const val LONG_PRESS_MS = 450
         const val SETTLE_MS = 45L
-        const val POLL_MS = 12L
-        const val FIRST_MS = 10L
-        const val MOVE_MS = 24L
+        const val MIN_REPLAY_MS = 20L
     }
 }

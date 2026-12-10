@@ -601,7 +601,7 @@ class OverlayHostService : Service() {
             row
         }
         wins[KEY_REC]?.view?.findViewWithTag<TextView>("label")?.text =
-            (if (paused) "⏸ 已暂停 " else "● 录制中 ") + "${count}步 ${formatElapsed(elapsedMs)}"
+            (if (paused) "⏸ " else "● ") + "${count}步 ${formatElapsed(elapsedMs)}"
     }
 
     private fun publishRecRect() {
@@ -871,8 +871,8 @@ class OverlayHostService : Service() {
         setTextColor(Color.WHITE)
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
         background = rounded(0x33FFFFFF, dp(10), 0x00000000)
-        setPadding(dp(10), dp(5), dp(10), dp(5))
-        layoutParams = LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(4) }
+        setPadding(dp(8), dp(5), dp(8), dp(5))
+        layoutParams = LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(3) }
         setOnClickListener { onClick() }
     }
 
