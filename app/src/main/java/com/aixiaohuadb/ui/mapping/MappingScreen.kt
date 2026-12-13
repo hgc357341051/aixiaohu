@@ -36,7 +36,7 @@ fun MappingScreen(vm: MappingViewModel, overlayVm: OverlayControlViewModel, onBa
                 color = Muted,
             )
             Text(
-                "延迟在宏工作台按每步保存，也可用“当前脚本全局延迟覆盖”批量改写；按键绑定在宏面板按整条宏配置，触发后回放全部步骤。",
+                "步后间隔在宏编辑器按步保存，也可用顶部「统一步后间隔」批量改写当前脚本（需保存）；回放不做跨宏静默覆盖。按键绑定在宏面板按整条宏配置。",
                 style = MaterialTheme.typography.labelSmall,
                 color = Muted,
                 modifier = Modifier.padding(top = 6.dp),
