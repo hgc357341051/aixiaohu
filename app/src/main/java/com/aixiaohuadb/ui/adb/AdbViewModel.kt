@@ -18,6 +18,7 @@ import com.aixiaohuadb.adb.CommandSource
 import com.aixiaohuadb.adb.RawShellPolicy
 import com.aixiaohuadb.adb.RawShellRequest
 import com.aixiaohuadb.di.AppContainer
+import com.aixiaohuadb.playback.PlaybackPolicy
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -35,6 +36,7 @@ data class AdbUiState(
     val connectHost: String = "127.0.0.1",
     val connectPort: String = "",
     val bridge: AdbBridgeState = AdbBridgeState(),
+    val playbackPolicy: PlaybackPolicy = PlaybackPolicy.Auto,
     val rawCommand: String = "",
     val pendingRaw: RawShellRequest? = null,
     val rawResult: String? = null,
@@ -55,6 +57,7 @@ class AdbViewModel(
             pairHost = detectedHost,
             connectHost = detectedHost,
             bridge = container.adbBridgeController.state.value,
+            playbackPolicy = container.playbackPolicy.value,
             audit = AdbAuditLog.recent(context),
         ),
     )
@@ -80,6 +83,15 @@ class AdbViewModel(
                 _ui.update { it.copy(bridge = bridge) }
             }
         }
+        viewModelScope.launch {
+            container.playbackPolicy.collect { policy ->
+                _ui.update { it.copy(playbackPolicy = policy) }
+            }
+        }
+    }
+
+    fun setPlaybackPolicy(policy: PlaybackPolicy) {
+        container.setPlaybackPolicy(policy)
     }
 
     fun onResume() = viewModelScope.launch { client.refresh() }

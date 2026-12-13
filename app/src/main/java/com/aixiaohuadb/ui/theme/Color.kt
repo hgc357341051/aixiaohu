@@ -53,22 +53,3 @@ val StPaused = Color(0xFFFFB547)
 val StRecogOff = Color(0xFF60768F)
 val StSilent = Color(0xFF8CA2BE)
 
-/** 深色状态卡专用配色，M3 无对应槽位，由 CompositionLocal 提供 */
-data class StateCardColors(
-    val accent: Color,
-    val background: Color = Panel,
-    val surface: Color = Panel2,
-    val onBackground: Color = PanelInk,
-    val muted: Color = PanelMuted,
-    val line: Color = PanelFaint,
-)
-
-val stateAccents: Map<String, Color> = mapOf(
-    "idle" to StIdle,
-    "listening" to StListening,
-    "window" to StWindow,
-    "executing" to StExecuting,
-    "paused" to StPaused,
-    "recogoff" to StRecogOff,
-    "silent" to StSilent,
-)

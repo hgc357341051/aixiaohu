@@ -28,8 +28,8 @@ data class MacroLibraryUiState(
 )
 
 /**
- * 宏库 VM：列表过滤、启停、收藏、导入导出、说法。
- * 不再混装按键映射 / WebDAV 备份（备份回设置）。
+ * 宏库 VM：列表过滤、启停、导入导出、说法。
+ * 不再混装按键映射 / 收藏 Peek / WebDAV 备份（备份回设置）。
  */
 class MacroLibraryViewModel(
     context: Context,

@@ -11,12 +11,10 @@ import kotlinx.coroutines.flow.StateFlow
 /**
  * 宏真源门面：编辑侧认 [MacroStep]；落盘仍经 OverlayStore（ExecStep）以兼容执行链。
  * 产品层不再暴露 14 槽；说法走 phrase→macroId。
+ * 收藏 Peek 未实现 HUD，不保留半成品 store。
  */
-class MacroRepository(
-    private val favorites: MacroFavoritesStore,
-) {
+class MacroRepository {
     val macros: StateFlow<List<MacroConfig>> = OverlayStore.macros
-    val favoriteIds: StateFlow<List<Long>> = favorites.ids
 
     fun listDocuments(): List<MacroDocument> = OverlayStore.macros.value.map { cfg ->
         MacroDocument(
@@ -47,14 +45,11 @@ class MacroRepository(
 
     fun delete(macroId: Long) {
         OverlayStore.removeMacro(macroId)
-        favorites.remove(macroId)
     }
 
     fun setEnabled(macroId: Long, enabled: Boolean) {
         OverlayStore.setMacroEnabled(macroId, enabled)
     }
-
-    fun toggleFavorite(macroId: Long) = favorites.toggle(macroId)
 
     companion object {
         const val SOFT_STEP_WARN = 40
