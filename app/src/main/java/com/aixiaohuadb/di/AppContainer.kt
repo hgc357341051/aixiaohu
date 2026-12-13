@@ -7,18 +7,10 @@ import com.aixiaohuadb.adb.AdbClient
 import com.aixiaohuadb.adb.AdbInputExecutor
 import com.aixiaohuadb.adb.AdbPhase
 import com.aixiaohuadb.asr.IntentLexicon
-import com.aixiaohuadb.asr.NoOpWakeWordEngine
-import com.aixiaohuadb.asr.WakeWordEngine
-import com.aixiaohuadb.recordstudio.HiFiCaptureSession
-import com.aixiaohuadb.recordstudio.UnsupportedHiFiCapture
 import com.aixiaohuadb.asr.VoskAsrEngine
-import com.aixiaohuadb.domain.macro.MacroAdapter
 import com.aixiaohuadb.link.KadbPrivilegedInput
 import com.aixiaohuadb.link.PrivilegedInput
-import com.aixiaohuadb.playback.NotDispatchedException
 import com.aixiaohuadb.playback.PlaybackPolicy
-import com.aixiaohuadb.playback.PlaybackRouter
-import com.aixiaohuadb.playback.StepExecutor
 import com.aixiaohuadb.recordstudio.RecordSession
 import com.aixiaohuadb.macro.MacroRepository
 import com.aixiaohuadb.overlay.OverlayHost
@@ -65,7 +57,6 @@ import com.aixiaohuadb.machine.VoiceEvent
 import com.aixiaohuadb.machine.VoiceState
 import com.aixiaohuadb.machine.VoiceStateMachine
 import com.aixiaohuadb.macro.MacroBindingStore
-import com.aixiaohuadb.macro.MacroFavoritesStore
 import com.aixiaohuadb.recognition.AliasPreloader
 import com.aixiaohuadb.recognition.ScriptAliasStore
 import com.aixiaohuadb.monitor.Telemetry
@@ -152,8 +143,7 @@ class AppContainer(private val context: Context) {
      * 单删 OverlayStore 会让绑定残留：设置页仍显示已删短语、槽位被占死，
      * 虽然 MacroBindingStore.resolve 不会误执行，但用户无法重新绑定该槽位。
      */
-    val macroFavorites = MacroFavoritesStore(context)
-    val macroRepository = MacroRepository(macroFavorites)
+    val macroRepository = MacroRepository()
 
     fun removeMacroWithBinding(macroId: Long) {
         macroRepository.delete(macroId)
@@ -211,8 +201,6 @@ class AppContainer(private val context: Context) {
 
     val voiceSessionMachine = VoiceSessionMachine(scope)
     val intentLexicon = IntentLexicon()
-    val wakeWordEngine: WakeWordEngine = NoOpWakeWordEngine()
-    val hiFiCapture: HiFiCaptureSession = UnsupportedHiFiCapture()
 
     val voskAsrEngine = VoskAsrEngine(
         backend = asrBackend,
@@ -229,86 +217,6 @@ class AppContainer(private val context: Context) {
     fun setPlaybackPolicy(policy: PlaybackPolicy) {
         _playbackPolicy.value = policy
     }
-
-    private val accessibilityStepExecutor = object : StepExecutor {
-        override suspend fun tap(nx: Float, ny: Float): Result<Unit> =
-            dispatchGesture { sink, sw, sh ->
-                val (x, y) = coordinateMapper.map(
-                    (nx * MacroAdapter.BASE_WIDTH).toInt(),
-                    (ny * MacroAdapter.BASE_HEIGHT).toInt(),
-                    sw,
-                    sh,
-                )
-                if (sink.tap(x, y)) Result.success(Unit)
-                else Result.failure(IllegalStateException("无障碍点击失败"))
-            }
-
-        override suspend fun swipe(
-            x1: Float,
-            y1: Float,
-            x2: Float,
-            y2: Float,
-            durationMs: Int,
-        ): Result<Unit> = dispatchGesture { sink, sw, sh ->
-            val (fx, fy) = coordinateMapper.map(
-                (x1 * MacroAdapter.BASE_WIDTH).toInt(),
-                (y1 * MacroAdapter.BASE_HEIGHT).toInt(),
-                sw,
-                sh,
-            )
-            val (tx, ty) = coordinateMapper.map(
-                (x2 * MacroAdapter.BASE_WIDTH).toInt(),
-                (y2 * MacroAdapter.BASE_HEIGHT).toInt(),
-                sw,
-                sh,
-            )
-            if (sink.swipe(fx, fy, tx, ty, durationMs)) Result.success(Unit)
-            else Result.failure(IllegalStateException("无障碍滑动失败"))
-        }
-
-        private suspend fun dispatchGesture(
-            block: suspend (com.aixiaohuadb.exec.GestureSink, Int, Int) -> Result<Unit>,
-        ): Result<Unit> {
-            val sink = VoiceAccessibilityService.instance
-                ?: return Result.failure(NotDispatchedException("无障碍未开启"))
-            val (sw, sh) = screenSize()
-            if (sw <= 0 || sh <= 0) {
-                return Result.failure(NotDispatchedException("无效屏幕尺寸"))
-            }
-            return block(sink, sw, sh)
-        }
-    }
-
-    private val privilegedStepExecutor = object : StepExecutor {
-        override suspend fun tap(nx: Float, ny: Float): Result<Unit> {
-            val (sw, sh) = screenSize()
-            val x = (nx * sw).toInt().coerceIn(0, sw)
-            val y = (ny * sh).toInt().coerceIn(0, sh)
-            return privilegedInput.tap(x, y)
-        }
-
-        override suspend fun swipe(
-            x1: Float,
-            y1: Float,
-            x2: Float,
-            y2: Float,
-            durationMs: Int,
-        ): Result<Unit> {
-            val (sw, sh) = screenSize()
-            val fx = (x1 * sw).toInt().coerceIn(0, sw)
-            val fy = (y1 * sh).toInt().coerceIn(0, sh)
-            val tx = (x2 * sw).toInt().coerceIn(0, sw)
-            val ty = (y2 * sh).toInt().coerceIn(0, sh)
-            return privilegedInput.swipe(fx, fy, tx, ty, durationMs)
-        }
-    }
-
-    val playbackRouter = PlaybackRouter(
-        a11y = accessibilityStepExecutor,
-        privileged = privilegedStepExecutor,
-        policy = { _playbackPolicy.value },
-        privilegedAvailable = { privilegedInput.isAvailable.value },
-    )
 
     /**
      * 录制：ADB `getevent` 旁路采集优先（完全不拦截触摸，手指直达游戏），

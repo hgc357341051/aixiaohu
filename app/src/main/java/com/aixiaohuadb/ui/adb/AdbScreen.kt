@@ -120,6 +120,14 @@ fun AdbScreen(
             OpsStepTrack(s.status.phase)
 
             Spacer(Modifier.height(18.dp))
+            OpsSectionTitle("00", "回放策略", "驱动真实执行链；原「增强回放」入口已并入本页")
+            OpsPlaybackPolicyCard(
+                policy = s.playbackPolicy,
+                phase = s.status.phase,
+                onSelect = vm::setPlaybackPolicy,
+            )
+
+            Spacer(Modifier.height(18.dp))
             OpsSectionTitle("01", "准备设备", "系统侧设置")
             OpsPrepCard(vm = vm, busy = s.busy)
 
@@ -278,6 +286,75 @@ private fun OpsHero(
         Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
             OpsSecondaryButton(text = "重新检测", icon = Icons.Filled.Refresh, onClick = onRecheck)
         }
+    }
+}
+
+@Composable
+private fun OpsPlaybackPolicyCard(
+    policy: com.aixiaohuadb.playback.PlaybackPolicy,
+    phase: AdbPhase,
+    onSelect: (com.aixiaohuadb.playback.PlaybackPolicy) -> Unit,
+) {
+    val injectHint = when (phase) {
+        AdbPhase.CONNECTED -> "已连接（探活通过，可注入）"
+        AdbPhase.PAIRED -> "已配对未连接（配对端口 ≠ 连接端口）"
+        AdbPhase.ERROR -> "连接失败，请按向导重试"
+        AdbPhase.UNSUPPORTED -> "系统不支持无线调试"
+        AdbPhase.NOT_READY -> "无线调试未就绪"
+        AdbPhase.DISCONNECTED -> "未配对 / 未连接"
+    }
+    OpsCard(accent = OpsViolet.copy(alpha = 0.55f)) {
+        Text("注入状态", color = OpsFaint, fontSize = 10.sp, letterSpacing = 1.sp)
+        Spacer(Modifier.height(4.dp))
+        Text(injectHint, color = OpsInk, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "无障碍回放始终可用。ADB 仅增强注入稳定性；「已配对」不等于「能注入」。",
+            color = OpsMuted,
+            fontSize = 11.sp,
+            lineHeight = 15.sp,
+        )
+        Spacer(Modifier.height(12.dp))
+        Text("策略", color = OpsFaint, fontSize = 10.sp, letterSpacing = 1.sp)
+        Spacer(Modifier.height(6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+            listOf(
+                com.aixiaohuadb.playback.PlaybackPolicy.Auto to "自动",
+                com.aixiaohuadb.playback.PlaybackPolicy.AccessibilityOnly to "仅无障碍",
+                com.aixiaohuadb.playback.PlaybackPolicy.PrivilegedOnly to "仅 ADB",
+            ).forEach { (value, label) ->
+                val selected = policy == value
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable { onSelect(value) },
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (selected) OpsMint.copy(alpha = 0.18f) else OpsPanel,
+                    border = BorderStroke(1.dp, if (selected) OpsMint else OpsLine),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 10.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            label,
+                            color = if (selected) OpsMint else OpsMuted,
+                            fontSize = 11.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                        )
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "自动：ADB 可用则 ADB，否则无障碍。策略直接改变执行链顺序。",
+            color = OpsFaint,
+            fontSize = 10.sp,
+            lineHeight = 14.sp,
+        )
     }
 }
 
@@ -575,8 +652,8 @@ private fun OpsBottomBar(onTab: (String) -> Unit) {
         horizontalArrangement = Arrangement.SpaceEvenly,
     ) {
         listOf(
-            Triple("home", "作战台", Icons.Filled.Home),
-            Triple("panel", "宏面板", Icons.Filled.GridView),
+            Triple("home", "首页", Icons.Filled.Home),
+            Triple("macros", "宏", Icons.Filled.GridView),
             Triple("settings", "设置", Icons.Filled.Settings),
         ).forEach { (route, label, icon) ->
             val active = route == "settings"

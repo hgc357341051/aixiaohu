@@ -7,11 +7,11 @@
 
 ## 现行能力（以代码为准）
 
-- **HudHost**：唯一游戏内 Orb + 竖轨（听/录/跑/App）+ 收藏 Peek≤4
+- **HudHost**：唯一游戏内 Orb + 竖轨（听/录/跑/App）；收藏 Peek 未实现，不以产品能力宣称
 - **RecordSession**：Idle→倒计时→采集→回看→保存；App 与 Orb 同事
-- **宏库**：列表 / 说法 phrase→macroId / 收藏；无产品层 14 槽
+- **宏库**：列表 / 说法 phrase→macroId / pin 三态；无产品层 14 槽
 - **回放**：`ExecutorChain`（自动 ADB→无障碍 / 仅无障碍 / 仅 ADB）
-- **ASR 过渡**：Vosk small-cn；下一代候选 Sherpa-ONNX Zipformer
+- **ASR 过渡**：产品默认 Vosk small-cn；分类头仅 debug；下一代候选 Sherpa-ONNX Zipformer
 
 ## 构建
 
