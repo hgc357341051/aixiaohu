@@ -1,6 +1,7 @@
 package com.aixiaohuadb.ui.macros
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -11,9 +12,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -37,7 +40,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.aixiaohuadb.domain.macro.MacroAdapter
 import com.aixiaohuadb.domain.macro.MacroStep
+import com.aixiaohuadb.exec.MAX_DELAY_MS
+import com.aixiaohuadb.service.MACRO_QUICK_DELAYS_MS
 import com.aixiaohuadb.service.MacroConfig
+import com.aixiaohuadb.service.formatDelayMs
+import com.aixiaohuadb.service.parseDelaySeconds
+import com.aixiaohuadb.service.withDelayMs
+import com.aixiaohuadb.service.withDelayMsAll
 import com.aixiaohuadb.ui.common.ConfirmDialog
 import com.aixiaohuadb.ui.common.PrimaryButton
 import com.aixiaohuadb.ui.common.QuietButton
@@ -53,7 +62,7 @@ import kotlin.math.roundToInt
 
 /**
  * 宏步骤精修：只认 MacroStep（归一化坐标），保存时再转 ExecStep。
- * 去掉悬浮球开关 / 按键标签 / 战术装腔。
+ * 步后间隔可逐步改，也可用顶部快捷芯片 / 批量秒数覆盖当前脚本（需保存落盘）。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -81,6 +90,16 @@ fun MacroEditorScreen(
     var confirmSave by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     var confirmDeleteStep by remember { mutableStateOf<Int?>(null) }
+    var pendingBatchDelayMs by remember { mutableStateOf<Long?>(null) }
+    var showCustomBatchDialog by remember { mutableStateOf(false) }
+    var customBatchDraft by remember { mutableStateOf("0.5") }
+    var customBatchError by remember { mutableStateOf<String?>(null) }
+
+    fun applyBatchDelay(ms: Long) {
+        val rewritten = steps.toList().withDelayMsAll(ms)
+        steps.clear()
+        steps.addAll(rewritten)
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         TopAppBar(
@@ -124,6 +143,17 @@ fun MacroEditorScreen(
             )
             Spacer(Modifier.height(Spacing.md))
 
+            BatchDelayBar(
+                enabled = steps.isNotEmpty(),
+                onQuickPick = { pendingBatchDelayMs = it },
+                onCustom = {
+                    customBatchDraft = "0.5"
+                    customBatchError = null
+                    showCustomBatchDialog = true
+                },
+            )
+            Spacer(Modifier.height(Spacing.sm))
+
             LazyColumn(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -149,7 +179,7 @@ fun MacroEditorScreen(
     if (confirmSave) {
         ConfirmDialog(
             title = "保存宏",
-            text = "将覆盖「${macro.name}」的名称与步骤。",
+            text = "将覆盖「${macro.name}」的名称与步骤（含各步步后间隔）。",
             confirmLabel = "保存",
             danger = false,
             onConfirm = {
@@ -181,6 +211,134 @@ fun MacroEditorScreen(
                 confirmDeleteStep = null
             },
             onCancel = { confirmDeleteStep = null },
+        )
+    }
+    pendingBatchDelayMs?.let { ms ->
+        ConfirmDialog(
+            title = "统一全部步骤的步后间隔？",
+            text = "将当前脚本的 ${steps.size} 个步骤统一设为 ${formatDelayMs(ms)}。" +
+                "覆盖后需点「保存」才会持久化；其它脚本不受影响。",
+            confirmLabel = "确认覆盖",
+            danger = false,
+            onConfirm = {
+                applyBatchDelay(ms)
+                pendingBatchDelayMs = null
+            },
+            onCancel = { pendingBatchDelayMs = null },
+        )
+    }
+    if (showCustomBatchDialog) {
+        AlertDialog(
+            onDismissRequest = { showCustomBatchDialog = false },
+            title = { Text("统一步后间隔（秒）") },
+            text = {
+                Column {
+                    Text(
+                        "只改当前脚本内存步骤，需再点「保存」落盘。其它脚本不受影响。单步上限 ${MAX_DELAY_MS / 1000} 秒。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Muted,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = customBatchDraft,
+                        onValueChange = {
+                            customBatchDraft = it
+                            customBatchError = null
+                        },
+                        label = { Text("秒") },
+                        singleLine = true,
+                        isError = customBatchError != null,
+                        supportingText = customBatchError?.let { { Text(it) } },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val parsed = parseDelaySeconds(customBatchDraft)
+                        if (parsed == null) {
+                            customBatchError = "请输入 ≥0 的秒数"
+                        } else {
+                            showCustomBatchDialog = false
+                            pendingBatchDelayMs = parsed
+                        }
+                    },
+                ) { Text("下一步") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCustomBatchDialog = false }) { Text("取消") }
+            },
+        )
+    }
+}
+
+@Composable
+private fun BatchDelayBar(
+    enabled: Boolean,
+    onQuickPick: (Long) -> Unit,
+    onCustom: () -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Text(
+            "统一步后间隔（仅本脚本 · 需保存）",
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "间隔发生在每步手势成功之后；开场等待请加「等待」步。",
+            style = MaterialTheme.typography.labelSmall,
+            color = Muted,
+        )
+        Spacer(Modifier.height(6.dp))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            MACRO_QUICK_DELAYS_MS.forEach { ms ->
+                DelayChip(
+                    label = formatDelayMs(ms),
+                    selected = false,
+                    enabled = enabled,
+                    onClick = { onQuickPick(ms) },
+                )
+            }
+            DelayChip(
+                label = "自定义…",
+                selected = false,
+                enabled = enabled,
+                onClick = onCustom,
+            )
+        }
+    }
+}
+
+@Composable
+private fun DelayChip(
+    label: String,
+    selected: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    Surface(
+        shape = CardShape,
+        color = if (selected) Brand.copy(alpha = 0.15f) else Surface2,
+        border = BorderStroke(1.dp, if (selected) Brand else Line),
+        modifier = Modifier.clickable(enabled = enabled, onClick = onClick),
+    ) {
+        Text(
+            label,
+            style = MaterialTheme.typography.labelSmall,
+            color = if (enabled) {
+                if (selected) Brand else MaterialTheme.colorScheme.onSurface
+            } else {
+                Muted
+            },
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
         )
     }
 }
@@ -217,10 +375,34 @@ private fun StepCard(
             }
             if (expanded) {
                 Spacer(Modifier.height(8.dp))
+                Text(
+                    "快捷步后间隔",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Muted,
+                    modifier = Modifier.padding(horizontal = 12.dp),
+                )
+                Spacer(Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    MACRO_QUICK_DELAYS_MS.forEach { ms ->
+                        DelayChip(
+                            label = formatDelayMs(ms),
+                            selected = step.delayBeforeMs == ms,
+                            enabled = true,
+                            onClick = { onChange(step.withDelayMs(ms)) },
+                        )
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
                 when (step) {
                     is MacroStep.Tap -> {
-                        NumberField("前等待 ms", step.delayBeforeMs) {
-                            onChange(step.copy(delayBeforeMs = it))
+                        DelayNumberField(step.delayBeforeMs) {
+                            onChange(step.withDelayMs(it))
                         }
                         NumberField("时长 ms", step.durationMs.toLong()) {
                             onChange(step.copy(durationMs = it.toInt().coerceIn(MacroStep.MIN_DURATION_MS, MacroStep.MAX_DURATION_MS)))
@@ -229,8 +411,8 @@ private fun StepCard(
                         CoordField("Y", step.y) { onChange(step.copy(y = it)) }
                     }
                     is MacroStep.LongPress -> {
-                        NumberField("前等待 ms", step.delayBeforeMs) {
-                            onChange(step.copy(delayBeforeMs = it))
+                        DelayNumberField(step.delayBeforeMs) {
+                            onChange(step.withDelayMs(it))
                         }
                         NumberField("时长 ms", step.durationMs.toLong()) {
                             onChange(step.copy(durationMs = it.toInt().coerceIn(MacroStep.MIN_DURATION_MS, MacroStep.MAX_DURATION_MS)))
@@ -239,8 +421,8 @@ private fun StepCard(
                         CoordField("Y", step.y) { onChange(step.copy(y = it)) }
                     }
                     is MacroStep.Swipe -> {
-                        NumberField("前等待 ms", step.delayBeforeMs) {
-                            onChange(step.copy(delayBeforeMs = it))
+                        DelayNumberField(step.delayBeforeMs) {
+                            onChange(step.withDelayMs(it))
                         }
                         NumberField("时长 ms", step.durationMs.toLong()) {
                             onChange(step.copy(durationMs = it.toInt().coerceIn(MacroStep.MIN_DURATION_MS, MacroStep.MAX_DURATION_MS)))
@@ -249,19 +431,34 @@ private fun StepCard(
                             "轨迹 ${step.points.size} 点（归一化）",
                             color = Muted,
                             style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(horizontal = 12.dp),
                         )
                     }
                     is MacroStep.Wait -> {
-                        NumberField("前等待 ms", step.delayBeforeMs) {
-                            onChange(step.copy(delayBeforeMs = it))
+                        NumberField("等待 ms", step.waitMs.coerceIn(0L, MAX_DELAY_MS)) {
+                            onChange(step.copy(waitMs = it.coerceIn(0L, MAX_DELAY_MS)))
                         }
-                        NumberField("等待 ms", step.waitMs) {
-                            onChange(step.copy(waitMs = it.coerceAtLeast(0)))
+                        DelayNumberField(
+                            value = step.delayBeforeMs,
+                            label = "额外步后间隔 ms",
+                        ) {
+                            onChange(step.withDelayMs(it))
                         }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun DelayNumberField(
+    value: Long,
+    label: String = "步后间隔 ms",
+    onChange: (Long) -> Unit,
+) {
+    NumberField(label, value.coerceIn(0L, MAX_DELAY_MS)) { raw ->
+        onChange(raw.coerceIn(0L, MAX_DELAY_MS))
     }
 }
 
@@ -278,7 +475,7 @@ private fun NumberField(label: String, value: Long, onChange: (Long) -> Unit) {
         singleLine = true,
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 4.dp),
+            .padding(horizontal = 12.dp, vertical = 4.dp),
     )
 }
 
@@ -295,7 +492,7 @@ private fun CoordField(label: String, value: Float, onChange: (Float) -> Unit) {
         singleLine = true,
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 4.dp),
+            .padding(horizontal = 12.dp, vertical = 4.dp),
     )
 }
 
@@ -307,10 +504,10 @@ private fun stepKind(step: MacroStep): String = when (step) {
 }
 
 private fun stepSummary(step: MacroStep): String = when (step) {
-    is MacroStep.Tap -> "前等 ${step.delayBeforeMs}ms · (${pct(step.x)}, ${pct(step.y)})"
-    is MacroStep.LongPress -> "前等 ${step.delayBeforeMs}ms · (${pct(step.x)}, ${pct(step.y)}) · ${step.durationMs}ms"
-    is MacroStep.Swipe -> "前等 ${step.delayBeforeMs}ms · ${step.points.size} 点 · ${step.durationMs}ms"
-    is MacroStep.Wait -> "前等 ${step.delayBeforeMs}ms · 再等 ${step.waitMs}ms"
+    is MacroStep.Tap -> "步后 ${formatDelayMs(step.delayBeforeMs)} · (${pct(step.x)}, ${pct(step.y)})"
+    is MacroStep.LongPress -> "步后 ${formatDelayMs(step.delayBeforeMs)} · (${pct(step.x)}, ${pct(step.y)}) · ${step.durationMs}ms"
+    is MacroStep.Swipe -> "步后 ${formatDelayMs(step.delayBeforeMs)} · ${step.points.size} 点 · ${step.durationMs}ms"
+    is MacroStep.Wait -> "等待 ${formatDelayMs(step.waitMs)} · 再间隔 ${formatDelayMs(step.delayBeforeMs)}"
 }
 
 private fun pct(v: Float): String = "${(v * 1000).roundToInt() / 10.0}%"

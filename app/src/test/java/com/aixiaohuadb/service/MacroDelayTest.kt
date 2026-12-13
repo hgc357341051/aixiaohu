@@ -48,6 +48,28 @@ class MacroDelayTest {
     }
 
     @Test
+    fun `batch withDelayMsAll rewrites every step delay`() {
+        val steps = listOf(
+            MacroStep.Tap(id = "a", x = 0.1f, y = 0.2f, delayBeforeMs = 0L),
+            MacroStep.Wait(id = "b", waitMs = 100L, delayBeforeMs = 50L),
+            MacroStep.Swipe(
+                id = "c",
+                points = listOf(
+                    com.aixiaohuadb.domain.macro.NormPoint(0.2f, 0.3f),
+                    com.aixiaohuadb.domain.macro.NormPoint(0.8f, 0.3f),
+                ),
+                delayBeforeMs = 900L,
+            ),
+        )
+        val rewritten = steps.withDelayMsAll(500L)
+        assertEquals(listOf(500L, 500L, 500L), rewritten.map { it.delayBeforeMs })
+        assertEquals("a", rewritten[0].id)
+        assertEquals("b", rewritten[1].id)
+        assertEquals(100L, (rewritten[1] as MacroStep.Wait).waitMs)
+        assertEquals("c", rewritten[2].id)
+    }
+
+    @Test
     fun `macro codec roundtrips per step delay and enabled flag`() {
         val doc = MacroDocument(
             id = "m1",
