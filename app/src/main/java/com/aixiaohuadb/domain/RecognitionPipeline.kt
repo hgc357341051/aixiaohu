@@ -9,7 +9,6 @@ import com.aixiaohuadb.config.RecognitionSource
 import com.aixiaohuadb.inference.api.AsrBackend
 import com.aixiaohuadb.inference.api.ControlWord
 import com.aixiaohuadb.machine.VoiceEvent
-import com.aixiaohuadb.machine.VoiceState
 import com.aixiaohuadb.machine.VoiceStateMachine
 import com.aixiaohuadb.macro.MacroBindingStore
 import com.aixiaohuadb.macro.VoiceMacroBinding
@@ -21,6 +20,7 @@ import com.aixiaohuadb.recognition.IntentResolver
 import com.aixiaohuadb.recognition.RecognitionContext
 import com.aixiaohuadb.recognition.RecognitionPhrase
 import com.aixiaohuadb.recognition.ScriptAliasStore
+import com.aixiaohuadb.voice.RecognitionListenMode
 import com.aixiaohuadb.voice.VoicePipeline
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -37,7 +37,12 @@ private const val ASR_VOICE_START_RMS = 0.012f
 /** 持续监听下两次判决之间的重新武装间隔，避免同一句话/回声被连续消费。 */
 private const val CONTINUOUS_REARM_GATE_MS = 700L
 
-/** 音频帧到状态机事件的真实闭环：前端、特征、窗口、判决、事件上报。 */
+/**
+ * 音频帧到识别/会话事件的真实闭环：前端、特征、窗口、判决、事件上报。
+ *
+ * 听窗武装读 [listenMode]（产品面 VoiceSessionMachine）；遗留 [stateMachine]
+ * 仅接收唤醒/控制/拒识等事件，以及会话未接手时的 CommandDetected 回退。
+ */
 class RecognitionPipeline(
     private val audioCapture: AudioCapture,
     private val frontEnd: FrontEnd,
@@ -56,6 +61,14 @@ class RecognitionPipeline(
      *（Listening/Continuous → MacroHit）；false 时回退旧机 [VoiceEvent.CommandDetected]。
      */
     private val onMacroHit: suspend (macroId: Long, phrase: String) -> Boolean = { _, _ -> false },
+    /**
+     * 产品听窗模式（会话机优先）。Idle 时 CLASSIFIER 仍可走遗留唤醒环。
+     */
+    private val listenMode: () -> RecognitionListenMode = { RecognitionListenMode.Idle },
+    /**
+     * 产品面控制词（暂停/继续/退出）。返回 true 表示已由会话协调器处理。
+     */
+    private val onControlWord: suspend (ControlWord) -> Boolean = { false },
 ) : VoicePipeline {
     private val wakeWindow = FeatureWindow(400)
     private val cmdWindow = FeatureWindow(1280)
@@ -143,17 +156,17 @@ class RecognitionPipeline(
         frameCounter++
         val now = System.currentTimeMillis()
         val strideFrames = (config.feature.wakeStrideMs / config.feature.winMs).coerceAtLeast(1)
-        val state = stateMachine.currentState()
+        val mode = listenMode()
         // ASR 需要连续 PCM 流：指令窗/持续监听态内逐帧喂送，不能套用唤醒检测的 wakeStrideMs 降频。
-        // 否则每 100ms 只送 25ms，音频被抽掉 75%，声学解码会丢字甚至空转写。
-        val commandListening = state == VoiceState.CMD_WINDOW || state == VoiceState.CONTINUOUS_LISTEN
+        val commandListening = mode == RecognitionListenMode.Window ||
+            mode == RecognitionListenMode.Continuous
         val asrStreaming = commandListening && asrEnabled(config)
         if (!asrStreaming && frameCounter % strideFrames.toLong() != 0L) return@withContext
 
-        when (state) {
-            VoiceState.IDLE, VoiceState.LISTEN -> {
-                // 产品 Vosk 路径不依赖 Demo/TFLite 唤醒门（伪分永远达不到 τFine）；
-                // 听窗由首页「开听/一直听」武装 CMD_WINDOW / CONTINUOUS_LISTEN。
+        when (mode) {
+            RecognitionListenMode.Idle -> {
+                // 产品 Vosk：听窗由会话机武装；此处仅上报指标。
+                // CLASSIFIER/debug：仍走遗留唤醒环（写入 quarantined VoiceStateMachine）。
                 if (config.recognition.source == RecognitionSource.VOSK) {
                     onMetrics(
                         VoiceMetrics(
@@ -165,19 +178,20 @@ class RecognitionPipeline(
                 } else {
                     evaluateWake(config, verifyOnly = false)
                 }
-            }
-            VoiceState.VERIFY -> {
+                asrDecisionTaken = false
+                asrStarted = false
+                cmdPeakRms = 0f
+                cmdAudioReported = false
+                continuousGateUntilMs = 0L
+                asrController?.cancel()
                 if (config.recognition.source == RecognitionSource.VOSK) {
-                    // 不应进入 VERIFY；若残留则退回 LISTEN，避免卡在不可达 Demo 细检。
                     wakeHits = 0
-                } else {
-                    evaluateWake(config, verifyOnly = true)
                 }
             }
-            VoiceState.CMD_WINDOW, VoiceState.CONTINUOUS_LISTEN -> {
+            RecognitionListenMode.Window, RecognitionListenMode.Continuous -> {
                 // 用去噪后的 PCM 做能量统计与 ASR 输入，环境音/游戏音已在 FrontEnd 被抑制。
                 updateCmdAudioPeak(processed)
-                val continuous = state == VoiceState.CONTINUOUS_LISTEN
+                val continuous = mode == RecognitionListenMode.Continuous
                 // 持续监听判决后短暂丢弃音频，避免同一句话的尾音/回声触发第二次执行。
                 if (continuous && now < continuousGateUntilMs) {
                     asrController?.cancel()
@@ -190,21 +204,12 @@ class RecognitionPipeline(
                 // 逐帧连续送 PCM，但等真实发声出现后才让端点计时，避免前导静音触发空判决。
                 if (asrEnabled(config) && (asrStarted || cmdPeakRms >= ASR_VOICE_START_RMS)) {
                     asrStarted = true
-                    evaluateCommandWithAsr(config, processed, state, now)
+                    evaluateCommandWithAsr(config, processed, continuous, now)
                 } else if (!asrEnabled(config)) {
                     if (continuous) asrDecisionTaken = true
                     evaluateCommand(config)
                     if (continuous) rearmContinuousListening(now)
                 }
-            }
-            else -> {
-                asrDecisionTaken = false
-                asrStarted = false
-                cmdPeakRms = 0f
-                cmdAudioReported = false
-        continuousGateUntilMs = 0L
-                asrController?.cancel()
-                wakeHits = 0
             }
         }
     }
@@ -263,8 +268,7 @@ class RecognitionPipeline(
 
         when {
             speakerRejected -> sendRejected(now)
-            outcome.control != ControlWord.C0_NONE ->
-                stateMachine.send(VoiceEvent.ControlDetected(outcome.control, outcome.controlScore))
+            outcome.control != ControlWord.C0_NONE -> dispatchControl(outcome.control, outcome.controlScore)
             commandHit != null -> dispatchMacroHit(commandHit, commandHit.score)
             else -> sendRejected(now)
         }
@@ -288,7 +292,7 @@ class RecognitionPipeline(
     private suspend fun evaluateCommandWithAsr(
         config: AppConfig,
         frame: FloatArray,
-        state: VoiceState,
+        continuous: Boolean,
         now: Long,
     ) {
         val step = asrController?.step(frame, config.recognition.asr.sampleRate)
@@ -298,14 +302,14 @@ class RecognitionPipeline(
                 reportCmdAudioPeak()
                 onRecognitionEvent("asr", "fallback_classifier")
                 evaluateCommand(config)
-                finishAsrDecision(state, now)
+                finishAsrDecision(continuous, now)
             }
             AsrStep.Idle -> Unit
             AsrStep.Empty -> {
                 asrDecisionTaken = true
                 reportCmdAudioPeak()
                 onRecognitionEvent("asr", "final_empty")
-                finishAsrDecision(state, now)
+                finishAsrDecision(continuous, now)
             }
             is AsrStep.Completed -> {
                 asrDecisionTaken = true
@@ -323,7 +327,7 @@ class RecognitionPipeline(
                     }
                     outcome.control != ControlWord.C0_NONE -> {
                         onRecognitionEvent("asr", "control")
-                        stateMachine.send(VoiceEvent.ControlDetected(outcome.control, outcome.controlScore))
+                        dispatchControl(outcome.control, outcome.controlScore)
                     }
                     commandHit != null -> {
                         onRecognitionEvent("asr", "macro_hit")
@@ -347,15 +351,15 @@ class RecognitionPipeline(
                         asrScore = outcome.asrScore,
                     ),
                 )
-                finishAsrDecision(state, decisionMs)
+                finishAsrDecision(continuous, decisionMs)
             }
         }
     }
 
     /** 判决完成后取消会话；持续监听态额外重新武装，允许下一条指令。 */
-    private fun finishAsrDecision(state: VoiceState, now: Long) {
+    private fun finishAsrDecision(continuous: Boolean, now: Long) {
         asrController?.cancel()
-        if (state == VoiceState.CONTINUOUS_LISTEN) rearmContinuousListening(now)
+        if (continuous) rearmContinuousListening(now)
     }
 
     private fun rearmContinuousListening(now: Long) {
@@ -400,6 +404,14 @@ class RecognitionPipeline(
             }
         }
         stateMachine.send(VoiceEvent.CommandDetected(command, score))
+    }
+
+    private suspend fun dispatchControl(word: ControlWord, score: Float) {
+        if (onControlWord(word)) {
+            onRecognitionEvent("session", "control_${word.name}")
+            return
+        }
+        stateMachine.send(VoiceEvent.ControlDetected(word, score))
     }
 
     private fun sendRejected(now: Long) {

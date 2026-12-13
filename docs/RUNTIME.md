@@ -62,11 +62,16 @@
 - **禁止**因语音态变化强制 `navigate` 回首页。
 - 状态可见性：语音启动后出现常驻通知（状态栏图标）与游戏内语音状态条，下拉快捷开关里有「小胡语音」磁贴；
   **退出语音**（会话 Off）会同步关闭生命周期，通知 / 状态条 / 磁贴立即消失。
-- 产品面：`VoiceSessionMachine`（Off / ListenWindow / Continuous / Executing / Paused）。
-  ASR 命中经 `VoiceCoordinator.onMacroHit` → Executing → `executeMacro` → ExecFinished。
-- **过渡双栈（未删干净）**：音频帧仍由 `RecognitionPipeline` + `VoiceStateMachine`
-  （`CMD_WINDOW` / `CONTINUOUS_LISTEN`）消费；首页 CTA 同时武装会话机与识别机。
-  产品路径跳过 Demo 唤醒门（伪分达不到 τFine）。后续收敛为单一 VoiceRuntime 后删除旧机。
+- 产品面：`VoiceSessionMachine`（Off / IdleReady / ListeningWindow / Continuous / Executing / Paused）。
+  首页「开听 / 一直听」**只**推进会话机；`RecognitionPipeline` 经 `RecognitionListenMode`
+  （会话态映射）武装 ASR。ASR 命中 → `VoiceCoordinator.onMacroHit` → Executing →
+  `executeMacro` → ExecFinished。控制词优先会话协调器（暂停/继续/退出）。
+  单次听窗超时对齐 `DecodeConfig.cmdWindowS`（回 IdleReady，不停麦）。
+- **遗留 `VoiceStateMachine`（quarantined，未删）**：生命周期 `enterVoiceMode`、
+  CLASSIFIER/debug 唤醒→窗（仅当会话 Idle 时 OR 进听窗）、`ControlActionHandler`
+  槽位 `SideEffect.Execute` 回退、AppViewModel/通知调试注入。**禁止**产品 CTA 再双写
+  `WakeVerified` / `ContinuousListeningEnabled`。删机条件：生命周期与 debug 副作用
+  迁出会话协调器、槽位 Execute 退役后。
 
 ## 宏步骤节奏
 
