@@ -102,15 +102,34 @@ fun Int.clampMultiTouchDurationMs(): Int =
 val ExecStep.Swipe.effectiveDurationMs: Int get() = durationMs.clampSwipeDurationMs()
 val ExecStep.MultiGesture.effectiveDurationMs: Int get() = durationMs.clampMultiTouchDurationMs()
 
+/** 整段执行预算保底（空脚本 / 极短脚本）。 */
+const val MIN_EXECUTION_BUDGET_MS: Long = 10_000L
+
+/** 求和后附加的注入抖动 / 调度余量。 */
+const val EXECUTION_BUDGET_SLACK_MS: Long = 5_000L
+
 /**
- * 三条执行入口共用的超时预算：10s 保底，按每步延迟 + 手势时长求和 + 5s，上限 60s。
+ * 整段执行预算的产品默认上限（挂死注入兜底），约 10 分钟。
+ * 合法长宏按「逐步延迟求和 + slack」计时；调用方可传入更大 [maxBudgetMs] 覆盖。
+ * 不再使用 60s 硬顶，避免多步合法延迟被墙钟超时杀掉。
+ */
+const val DEFAULT_EXECUTION_BUDGET_CAP_MS: Long = 600_000L
+
+/**
+ * 三条执行入口共用的超时预算：保底 [MIN_EXECUTION_BUDGET_MS]，
+ * 按每步延迟 + 手势时长求和 + [EXECUTION_BUDGET_SLACK_MS]，上限 [maxBudgetMs]（默认 10 分钟）。
  * 逐项 coerce 后再 sumOf，避免超长 delay 累加导致 Long 溢出。
  */
-fun executionBudgetMs(steps: List<ExecStep>): Long =
-    if (steps.isEmpty()) 10_000L
-    else (steps.sumOf { it.maxDelayMs + it.estimatedDurationMs } + 5_000L)
-        .coerceAtLeast(10_000L)
-        .coerceAtMost(60_000L)
+fun executionBudgetMs(
+    steps: List<ExecStep>,
+    maxBudgetMs: Long = DEFAULT_EXECUTION_BUDGET_CAP_MS,
+): Long {
+    val cap = maxBudgetMs.coerceAtLeast(MIN_EXECUTION_BUDGET_MS)
+    if (steps.isEmpty()) return MIN_EXECUTION_BUDGET_MS
+    return (steps.sumOf { it.maxDelayMs + it.estimatedDurationMs } + EXECUTION_BUDGET_SLACK_MS)
+        .coerceAtLeast(MIN_EXECUTION_BUDGET_MS)
+        .coerceAtMost(cap)
+}
 
 /**
  * 执行取消信号：disable 时翻转，执行器在每步派发前检查并立即停止。

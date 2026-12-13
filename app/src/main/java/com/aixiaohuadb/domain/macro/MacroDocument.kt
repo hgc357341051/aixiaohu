@@ -23,7 +23,11 @@ data class NormPoint(val x: Float, val y: Float) {
  */
 sealed interface MacroStep {
     val id: String
-    /** 本步开始前等待；录制时由两次操作的抬手间隔得到。 */
+    /**
+     * 步后间隔（毫秒）：回放映射为 [com.aixiaohuadb.exec.ExecStep] 的 delayAfterMs，
+     * 在本步手势/等待成功后休眠。录制时由两次操作的抬手间隔挂到上一步。
+     * 开场等待请用显式 Wait 步，不要依赖首步该字段。
+     */
     val delayBeforeMs: Long
 
     data class Tap(
@@ -129,8 +133,8 @@ object MacroAdapter {
     fun toExecSteps(doc: MacroDocument): List<ExecStep> = toExecSteps(doc.steps)
 
     fun toExecSteps(steps: List<MacroStep>): List<ExecStep> = steps.map { step ->
-        // 每个编辑器步骤的 delayBeforeMs 都映射到对应 ExecStep.delayAfterMs，
-        // 所以"当前脚本全局延迟覆盖"对首步同样生效；Wait 仍保持独立等待语义。
+        // 每个编辑器步骤的 delayBeforeMs（步后间隔）都映射到对应 ExecStep.delayAfterMs，
+        // 所以编辑器「统一步后间隔」对首步同样生效（等在首点之后）；Wait 仍保持独立等待语义。
         val delayAfter = step.delayBeforeMs
         when (step) {
             is MacroStep.Tap -> ExecStep.Tap(

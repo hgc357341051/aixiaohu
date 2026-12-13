@@ -19,21 +19,34 @@ import org.junit.Test
 class ExecutionBudgetTest {
 
     @Test
-    fun `24步各10000毫秒预算封顶60000`() {
+    fun `多步合法延迟按求和加slack而不再硬顶60秒`() {
+        // 9 步 × 10s = 90s + 5s slack = 95s，须能跑完（验收：约 90s 宏不被 60s 杀掉）
+        val steps = List(9) { ExecStep.Tap(0, 0, delayAfterMs = 10_000L) }
+        assertEquals(95_000L, executionBudgetMs(steps))
+    }
+
+    @Test
+    fun `24步各10000毫秒预算按求和并可覆盖上限`() {
         val steps = List(24) { ExecStep.Tap(0, 0, delayAfterMs = 10_000L) }
-        assertEquals(60_000L, executionBudgetMs(steps))
+        // 24×10s + 5s = 245s，默认 10 分钟上限内
+        assertEquals(245_000L, executionBudgetMs(steps))
+        // 调用方可收紧上限（产品覆盖）
+        assertEquals(60_000L, executionBudgetMs(steps, maxBudgetMs = 60_000L))
+        // 也可放宽到更大值
+        assertEquals(245_000L, executionBudgetMs(steps, maxBudgetMs = 1_000_000L))
     }
 
     @Test
     fun `空步骤与短步骤都有10秒保底`() {
-        assertEquals(10_000L, executionBudgetMs(emptyList()))
-        assertEquals(10_000L, executionBudgetMs(listOf(ExecStep.Tap(0, 0, delayAfterMs = 100L))))
+        assertEquals(MIN_EXECUTION_BUDGET_MS, executionBudgetMs(emptyList()))
+        assertEquals(MIN_EXECUTION_BUDGET_MS, executionBudgetMs(listOf(ExecStep.Tap(0, 0, delayAfterMs = 100L))))
     }
 
     @Test
-    fun `逐项夹紧后求和不会溢出`() {
+    fun `逐项夹紧后求和不会溢出且受默认上限约束`() {
         val steps = List(10) { ExecStep.Tap(0, 0, delayAfterMs = Long.MAX_VALUE) }
-        assertEquals(60_000L, executionBudgetMs(steps))
+        // 10×60s + 5s = 605s，默认 cap 600s
+        assertEquals(DEFAULT_EXECUTION_BUDGET_CAP_MS, executionBudgetMs(steps))
         assertEquals(MAX_DELAY_MS, Long.MAX_VALUE.clampDelayMs())
         assertEquals(0L, (-1L).clampDelayMs())
     }
