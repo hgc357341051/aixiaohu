@@ -58,7 +58,7 @@ fun BackupScreen(vm: BackupViewModel, onBack: () -> Unit, onTab: (String) -> Uni
     ) {
         SectionCard(icon = Icons.Filled.Storage, title = "本地备份") {
             Text(
-                "导出会保存全部宏、悬浮按钮、控制模式与悬浮窗开关；导入为整包恢复。多选备份时按选择顺序校验，最后一个生效；任意一个文件不合法则全部取消，不改动当前数据。",
+                "导出会保存全部宏、悬浮 pin/组合/Orb 布局、控制模式与悬浮窗开关；导入为整包恢复。多选备份时按选择顺序校验，最后一个生效；任意一个文件不合法则全部取消，不改动当前数据。",
                 style = MaterialTheme.typography.labelSmall,
                 color = Muted,
             )

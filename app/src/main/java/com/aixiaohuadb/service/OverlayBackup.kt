@@ -3,6 +3,11 @@ package com.aixiaohuadb.service
 import com.aixiaohuadb.domain.macro.Json
 import com.aixiaohuadb.domain.macro.JsonValue
 import com.aixiaohuadb.exec.MacroKeyBindings
+import com.aixiaohuadb.overlay.MacroCombo
+import com.aixiaohuadb.overlay.OverlayPin
+import com.aixiaohuadb.overlay.OverlayPinCodec
+import com.aixiaohuadb.overlay.OverlayPrefs
+import com.aixiaohuadb.overlay.PinTarget
 import java.security.MessageDigest
 
 /** 导入包校验失败：调用方必须把错误回执给 UI，不允许半量导入。 */
@@ -16,6 +21,12 @@ data class OverlayBackupSnapshot(
     val keyBindings: MacroKeyBindings,
     val controlMode: ControlMode,
     val overlayEnabled: Boolean,
+    /** Live HUD pins；schema v4+ 必填。 */
+    val pins: List<OverlayPin> = emptyList(),
+    /** Live HUD 组合；schema v4+ 必填。 */
+    val combos: List<MacroCombo> = emptyList(),
+    /** Live HUD Orb/总开关等 prefs；schema v4+ 必填。 */
+    val pinPrefs: OverlayPrefs = OverlayPrefs(),
 )
 
 /**
@@ -24,7 +35,8 @@ data class OverlayBackupSnapshot(
  */
 object OverlayBackupCodec {
     const val FORMAT = "voice-control-script-bundle"
-    const val SCHEMA_VERSION = 3
+    /** v4：纳入 OverlayPinStore（pins / combos / pinPrefs），恢复后 live HUD 布局完整。 */
+    const val SCHEMA_VERSION = 4
 
     fun encode(
         snapshot: OverlayBackupSnapshot,
@@ -40,6 +52,8 @@ object OverlayBackupCodec {
             "counts" to JsonValue.Obj(linkedMapOf(
                 "widgets" to JsonValue.Num(snapshot.widgets.size.toDouble()),
                 "macros" to JsonValue.Num(snapshot.macros.size.toDouble()),
+                "pins" to JsonValue.Num(snapshot.pins.size.toDouble()),
+                "combos" to JsonValue.Num(snapshot.combos.size.toDouble()),
             )),
             "checksum" to JsonValue.Str(checksum(snapshot)),
             "payload" to payload,
@@ -63,7 +77,10 @@ object OverlayBackupCodec {
         val payload = root["payload"] as? JsonValue.Obj
             ?: throw OverlayBackupException("备份缺少 payload")
         payload.rejectUnknown(
-            setOf("widgets", "ball", "macros", "keyBindings", "controlMode", "overlayEnabled"),
+            setOf(
+                "widgets", "ball", "macros", "keyBindings", "controlMode", "overlayEnabled",
+                "pins", "combos", "pinPrefs",
+            ),
         )
 
         val widgetsRaw = payload.string("widgets")
@@ -72,8 +89,18 @@ object OverlayBackupCodec {
         val keyBindingsRaw = payload.string("keyBindings")
         val modeRaw = payload.string("controlMode")
         val enabled = payload.bool("overlayEnabled")
+        val pinsRaw = payload.string("pins")
+        val combosRaw = payload.string("combos")
+        val pinPrefsRaw = payload.string("pinPrefs")
         val expectedChecksum = root.string("checksum").takeIf { it.isNotBlank() }
             ?: throw OverlayBackupException("备份缺少 checksum")
+
+        val pins = runCatching { OverlayPinCodec.decodePins(pinsRaw) }
+            .getOrElse { throw OverlayBackupException("悬浮 pin 数据非法：${it.message}", it) }
+        val combos = runCatching { OverlayPinCodec.decodeCombos(combosRaw) }
+            .getOrElse { throw OverlayBackupException("组合数据非法：${it.message}", it) }
+        val pinPrefs = runCatching { OverlayPinCodec.decodePrefs(pinPrefsRaw) }
+            .getOrElse { throw OverlayBackupException("悬浮 prefs 非法：${it.message}", it) }
 
         val snapshot = OverlayBackupSnapshot(
             widgets = runCatching { OverlayCodec.decodeWidgets(widgetsRaw) }
@@ -87,6 +114,9 @@ object OverlayBackupCodec {
             controlMode = runCatching { ControlMode.fromKey(modeRaw) }
                 .getOrElse { throw OverlayBackupException("控制模式非法：$modeRaw", it) },
             overlayEnabled = enabled,
+            pins = pins,
+            combos = combos,
+            pinPrefs = pinPrefs.copy(masterEnabled = enabled),
         )
 
         if (checksum(snapshot) != expectedChecksum) {
@@ -94,9 +124,12 @@ object OverlayBackupCodec {
         }
 
         val counts = root["counts"] as? JsonValue.Obj ?: throw OverlayBackupException("备份缺少 counts")
-        counts.rejectUnknown(setOf("widgets", "macros"))
+        counts.rejectUnknown(setOf("widgets", "macros", "pins", "combos"))
         if (counts.int("widgets") != snapshot.widgets.size || counts.int("macros") != snapshot.macros.size) {
             throw OverlayBackupException("备份计数与实际内容不一致")
+        }
+        if (counts.int("pins") != snapshot.pins.size || counts.int("combos") != snapshot.combos.size) {
+            throw OverlayBackupException("备份 pin/组合计数与实际内容不一致")
         }
 
         validate(snapshot)
@@ -105,6 +138,7 @@ object OverlayBackupCodec {
 
     /** 校验串只覆盖当前语义字段；元数据变化不应影响内容一致性判断。 */
     fun checksum(snapshot: OverlayBackupSnapshot): String {
+        val prefsForChecksum = snapshot.pinPrefs.copy(masterEnabled = snapshot.overlayEnabled)
         val raw = listOf(
             FORMAT,
             SCHEMA_VERSION.toString(),
@@ -114,19 +148,28 @@ object OverlayBackupCodec {
             snapshot.keyBindings.encode(),
             snapshot.controlMode.name,
             snapshot.overlayEnabled.toString(),
+            OverlayPinCodec.encodePins(snapshot.pins),
+            OverlayPinCodec.encodeCombos(snapshot.combos),
+            OverlayPinCodec.encodePrefs(prefsForChecksum),
         ).joinToString("\n")
         val digest = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray(Charsets.UTF_8))
         return digest.joinToString("") { "%02x".format(it) }
     }
 
-    private fun payloadOf(snapshot: OverlayBackupSnapshot): JsonValue.Obj = JsonValue.Obj(linkedMapOf(
-        "widgets" to JsonValue.Str(OverlayCodec.encodeWidgets(snapshot.widgets)),
-        "ball" to JsonValue.Str(OverlayCodec.encodeBall(snapshot.ball)),
-        "macros" to JsonValue.Str(OverlayCodec.encodeMacros(snapshot.macros)),
-        "keyBindings" to JsonValue.Str(snapshot.keyBindings.encode()),
-        "controlMode" to JsonValue.Str(snapshot.controlMode.name),
-        "overlayEnabled" to JsonValue.Bool(snapshot.overlayEnabled),
-    ))
+    private fun payloadOf(snapshot: OverlayBackupSnapshot): JsonValue.Obj {
+        val prefs = snapshot.pinPrefs.copy(masterEnabled = snapshot.overlayEnabled)
+        return JsonValue.Obj(linkedMapOf(
+            "widgets" to JsonValue.Str(OverlayCodec.encodeWidgets(snapshot.widgets)),
+            "ball" to JsonValue.Str(OverlayCodec.encodeBall(snapshot.ball)),
+            "macros" to JsonValue.Str(OverlayCodec.encodeMacros(snapshot.macros)),
+            "keyBindings" to JsonValue.Str(snapshot.keyBindings.encode()),
+            "controlMode" to JsonValue.Str(snapshot.controlMode.name),
+            "overlayEnabled" to JsonValue.Bool(snapshot.overlayEnabled),
+            "pins" to JsonValue.Str(OverlayPinCodec.encodePins(snapshot.pins)),
+            "combos" to JsonValue.Str(OverlayPinCodec.encodeCombos(snapshot.combos)),
+            "pinPrefs" to JsonValue.Str(OverlayPinCodec.encodePrefs(prefs)),
+        ))
+    }
 
     private fun validate(snapshot: OverlayBackupSnapshot) {
         val macroIds = mutableSetOf<Long>()
@@ -157,6 +200,41 @@ object OverlayBackupCodec {
             if (!widgetIds.add(widget.id)) {
                 throw OverlayBackupException("按钮 id 重复：${widget.id}")
             }
+        }
+        val comboIds = mutableSetOf<Long>()
+        snapshot.combos.forEach { combo ->
+            if (!comboIds.add(combo.id)) {
+                throw OverlayBackupException("组合 id 重复：${combo.id}")
+            }
+            if (combo.items.size > MacroCombo.MAX_ITEMS) {
+                throw OverlayBackupException("组合 ${combo.id} 项数超过上限")
+            }
+            combo.items.forEach { item ->
+                if (item.macroId !in macroIds) {
+                    throw OverlayBackupException("组合 ${combo.id} 引用了不存在的宏：${item.macroId}")
+                }
+            }
+        }
+        val pinIds = mutableSetOf<String>()
+        snapshot.pins.forEach { pin ->
+            val expectedId = OverlayPin.idFor(pin.target, pin.targetId)
+            if (pin.id != expectedId) {
+                throw OverlayBackupException("pin id 与目标不一致：${pin.id}")
+            }
+            if (!pinIds.add(pin.id)) {
+                throw OverlayBackupException("pin id 重复：${pin.id}")
+            }
+            when (pin.target) {
+                PinTarget.Macro -> if (pin.targetId !in macroIds) {
+                    throw OverlayBackupException("pin ${pin.id} 引用了不存在的宏")
+                }
+                PinTarget.Combo -> if (pin.targetId !in comboIds) {
+                    throw OverlayBackupException("pin ${pin.id} 引用了不存在的组合")
+                }
+            }
+        }
+        if (snapshot.pinPrefs.masterEnabled != snapshot.overlayEnabled) {
+            throw OverlayBackupException("总开关字段不一致：overlayEnabled 与 pinPrefs.master")
         }
     }
 

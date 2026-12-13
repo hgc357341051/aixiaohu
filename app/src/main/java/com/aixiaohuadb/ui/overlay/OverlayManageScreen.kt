@@ -119,7 +119,7 @@ fun OverlayManageScreen(
                 "总开关",
                 if (prefs.masterEnabled) "已开启：下方各窗口按自己的开关显示" else "已关闭：所有游戏内悬浮窗都不显示",
                 prefs.masterEnabled,
-            ) { on -> OverlayPinStore.updatePrefs { it.copy(masterEnabled = on) } }
+            ) { on -> OverlayPinStore.setMasterEnabled(on) }
             ToggleRow("Orb 控制球", "可拖动；点开面板，长按进入布局编辑", prefs.orbVisible) { on ->
                 OverlayPinStore.updatePrefs { it.copy(orbVisible = on) }
             }
