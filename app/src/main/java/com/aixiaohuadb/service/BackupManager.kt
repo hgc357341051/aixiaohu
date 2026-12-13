@@ -204,7 +204,18 @@ object BackupManager {
     private suspend fun applySnapshot(context: Context, snapshot: OverlayBackupSnapshot) {
         OverlayStore.replaceFromBackup(snapshot)
         OverlayStore.persistNow()
-        com.aixiaohuadb.overlay.OverlayPinStore.updatePrefs { it.copy(masterEnabled = snapshot.overlayEnabled) }
+        // 恢复 live HUD：pins / combos / Orb prefs；总开关以 snapshot.overlayEnabled 为准。
+        val pinPrefs = snapshot.pinPrefs.copy(
+            masterEnabled = snapshot.overlayEnabled,
+            migratedLegacy = true,
+        )
+        com.aixiaohuadb.overlay.OverlayPinStore.replaceFromBackup(
+            com.aixiaohuadb.overlay.OverlayPinBackupSnapshot(
+                pins = snapshot.pins,
+                combos = snapshot.combos,
+                prefs = pinPrefs,
+            ),
+        )
     }
 
     private fun displayName(context: Context, uri: Uri, index: Int): String = runCatching {
