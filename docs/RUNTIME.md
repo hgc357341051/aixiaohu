@@ -86,7 +86,10 @@
 ## App IA
 
 三 Tab：首页（准备度 + 开听/录制）· 宏 · 设置（模型 / 悬浮窗管理 / 增强注入 / 权限；备份进高级）。
-App 浅色工具风；游戏内深色半透明 HUD。
+App 浅色工具风；游戏内深色半透明 HUD（OverlayHost 独立色，不跟 Compose Theme）。
+增强注入页为分步向导（准备 → 配对 → 连接 → 验证），高级区收起 raw/审计/环境。
+声纹在设置「高级」且默认关；未注册不挡语音；UI 不展示未标定接受率/冒认率等假指标。
+WebDAV 密码以 AES-GCM（AndroidKeyStore）密文存 DataStore，明文不落盘。
 
 ## CI
 

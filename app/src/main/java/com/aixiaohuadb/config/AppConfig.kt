@@ -67,7 +67,8 @@ data class WakeupConfig(
 )
 
 data class SpeakerConfig(
-    val enabled: Boolean = true,
+    /** 默认关闭：声纹为高级实验能力，未注册不得挡语音主路径。 */
+    val enabled: Boolean = false,
     val minSamples: Int = 600,
     val gateMode: GateMode = GateMode.AND_HARD,
     val tempAllowOnReject: Int = 3,
