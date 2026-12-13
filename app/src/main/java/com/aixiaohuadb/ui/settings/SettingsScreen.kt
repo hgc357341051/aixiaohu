@@ -123,7 +123,7 @@ fun SettingsScreen(
                     Text(
                         "${if (ok) "●" else "○"} $name",
                         style = MaterialTheme.typography.bodySmall,
-                        color = if (ok) androidx.compose.ui.graphics.Color(0xFF3DF5C8) else Warn,
+                        color = if (ok) com.aixiaohuadb.ui.theme.Brand else Warn,
                         modifier = Modifier.weight(1f),
                     )
                     Text(
@@ -280,10 +280,14 @@ fun SettingsScreen(
                 vm.setExitConfirm(it)
             }
             Spacer(Modifier.height(Spacing.sm))
-            ToggleRow("单人声纹门控", "唤醒与执行双重 1:1 校验", config.speaker.enabled) {
+            SubLabel(
+                "声纹（高级 · 默认关）",
+                "实验门控。未注册或不开启时不挡语音；勿把未标定指标当产品承诺。",
+            )
+            ToggleRow("启用声纹门控", "仅在已注册模板时做 1:1 校验", config.speaker.enabled) {
                 vm.setSpeakerEnabled(it)
             }
-            QuietButton(text = "声纹注册 / 管理", onClick = onVoiceprint)
+            QuietButton(text = "声纹模板管理", onClick = onVoiceprint)
             Spacer(Modifier.height(Spacing.sm))
             SubLabel(
                 "推理 delegate",

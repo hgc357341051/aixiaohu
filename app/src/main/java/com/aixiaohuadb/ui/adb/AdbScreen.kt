@@ -66,7 +66,7 @@ import com.aixiaohuadb.adb.AdbPhase
 import com.aixiaohuadb.adb.CommandResult
 
 // ---------------------------------------------------------------------------
-// GAME OPS 视觉 token 统一取自 theme，避免连接页与任务台出现两套近似色。
+// App 主题 token：与设置/宏库同一浅色工具色板；HUD 不读本页。
 // ---------------------------------------------------------------------------
 private val OpsBg = com.aixiaohuadb.ui.theme.Bg
 private val OpsPanel = com.aixiaohuadb.ui.theme.Panel
@@ -91,6 +91,16 @@ fun AdbScreen(
 ) {
     val s by vm.ui.collectAsState()
     var advanced by remember { mutableStateOf(false) }
+    // 向导：默认跟相位；点进度条可回看已完成步骤，不一次摊开全部表单。
+    var stepOverride by remember { mutableStateOf<Int?>(null) }
+    val suggestedStep = wizardStepFor(s.status.phase)
+    LaunchedEffect(suggestedStep) {
+        // 相位前进时跟随建议步；用户手动回看时不清空 override，直到建议步再次变化后再对齐。
+        if (stepOverride != null && suggestedStep > (stepOverride ?: 0)) {
+            stepOverride = null
+        }
+    }
+    val activeStep = (stepOverride ?: suggestedStep).coerceIn(0, 3)
 
     LaunchedEffect(Unit) { vm.onResume() }
 
@@ -117,10 +127,14 @@ fun AdbScreen(
             }
 
             Spacer(Modifier.height(12.dp))
-            OpsStepTrack(s.status.phase)
+            OpsStepTrack(
+                phase = s.status.phase,
+                activeStep = activeStep,
+                onSelectStep = { stepOverride = it },
+            )
 
             Spacer(Modifier.height(18.dp))
-            OpsSectionTitle("00", "回放策略", "驱动真实执行链；原「增强回放」入口已并入本页")
+            OpsSectionTitle("00", "回放策略", "驱动真实执行链")
             OpsPlaybackPolicyCard(
                 policy = s.playbackPolicy,
                 phase = s.status.phase,
@@ -128,51 +142,89 @@ fun AdbScreen(
             )
 
             Spacer(Modifier.height(18.dp))
-            OpsSectionTitle("01", "准备设备", "系统侧设置")
-            OpsPrepCard(vm = vm, busy = s.busy)
-
-            Spacer(Modifier.height(18.dp))
-            OpsSectionTitle("02", "配对设备", "一次性，配对端口仅当场有效")
-            OpsPairCard(
-                host = s.pairHost,
-                port = s.pairPort,
-                code = s.pairCode,
-                busy = s.busy,
-                onHost = vm::onPairHost,
-                onPort = vm::onPairPort,
-                onCode = vm::onPairCode,
-                onPair = vm::pair,
-            )
-
-            Spacer(Modifier.height(18.dp))
-            OpsSectionTitle("03", "连接设备", "用无线调试主页的连接端口")
-            OpsConnectCard(
-                host = s.connectHost,
-                port = s.connectPort,
-                phase = s.status.phase,
-                busy = s.busy,
-                endpoint = s.status.endpointLabel,
-                onHost = vm::onConnectHost,
-                onPort = vm::onConnectPort,
-                onConnect = vm::connect,
-                onDisconnect = vm::disconnect,
-            )
-
-            Spacer(Modifier.height(18.dp))
-            OpsSectionTitle("04", "验证与增强", "确认 shell 真的可用")
-            OpsVerifyCard(
-                phase = s.status.phase,
-                busy = s.busy,
-                probe = s.probeResult,
-                bridge = s.bridge,
-                onProbe = vm::probe,
-                onStartAdbRecord = onStartAdbRecord,
-            )
+            when (activeStep) {
+                0 -> {
+                    OpsSectionTitle("01", "准备设备", "系统侧设置")
+                    OpsPrepCard(vm = vm, busy = s.busy)
+                    Spacer(Modifier.height(10.dp))
+                    OpsWizardNav(
+                        canBack = false,
+                        canNext = true,
+                        nextLabel = "下一步：配对",
+                        onBack = {},
+                        onNext = { stepOverride = 1 },
+                    )
+                }
+                1 -> {
+                    OpsSectionTitle("02", "配对设备", "配对端口仅当场有效")
+                    OpsPairCard(
+                        host = s.pairHost,
+                        port = s.pairPort,
+                        code = s.pairCode,
+                        busy = s.busy,
+                        onHost = vm::onPairHost,
+                        onPort = vm::onPairPort,
+                        onCode = vm::onPairCode,
+                        onPair = vm::pair,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    OpsWizardNav(
+                        canBack = true,
+                        canNext = true,
+                        nextLabel = "下一步：连接",
+                        onBack = { stepOverride = 0 },
+                        onNext = { stepOverride = 2 },
+                    )
+                }
+                2 -> {
+                    OpsSectionTitle("03", "连接设备", "用无线调试主页的连接端口")
+                    OpsConnectCard(
+                        host = s.connectHost,
+                        port = s.connectPort,
+                        phase = s.status.phase,
+                        busy = s.busy,
+                        endpoint = s.status.endpointLabel,
+                        onHost = vm::onConnectHost,
+                        onPort = vm::onConnectPort,
+                        onConnect = vm::connect,
+                        onDisconnect = vm::disconnect,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    OpsWizardNav(
+                        canBack = true,
+                        canNext = true,
+                        nextLabel = "下一步：验证",
+                        onBack = { stepOverride = 1 },
+                        onNext = { stepOverride = 3 },
+                    )
+                }
+                else -> {
+                    OpsSectionTitle("04", "验证与增强", "确认 shell 真的可用")
+                    OpsVerifyCard(
+                        phase = s.status.phase,
+                        busy = s.busy,
+                        probe = s.probeResult,
+                        bridge = s.bridge,
+                        onProbe = vm::probe,
+                        onStartAdbRecord = onStartAdbRecord,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    OpsWizardNav(
+                        canBack = true,
+                        canNext = false,
+                        nextLabel = "",
+                        onBack = { stepOverride = 2 },
+                        onNext = {},
+                    )
+                }
+            }
 
             Spacer(Modifier.height(18.dp))
             OpsAdvancedToggle(expanded = advanced, onToggle = { advanced = !advanced })
 
             if (advanced) {
+                Spacer(Modifier.height(10.dp))
+                OpsEnvCard(status = s.status)
                 Spacer(Modifier.height(10.dp))
                 OpsRawCard(
                     command = s.rawCommand,
@@ -184,9 +236,6 @@ fun AdbScreen(
                 Spacer(Modifier.height(10.dp))
                 OpsAuditCard(audit = s.audit, onRefresh = vm::refreshAudit)
             }
-
-            Spacer(Modifier.height(18.dp))
-            OpsEnvCard(status = s.status)
 
             Spacer(Modifier.height(12.dp))
             OpsWarning()
@@ -242,13 +291,13 @@ private fun OpsTopBar(phase: AdbPhase, onBack: () -> Unit, onTab: (String) -> Un
         }
         Column(Modifier.weight(1f)) {
             Text(
-                "GAME OPS",
+                "增强注入",
                 color = OpsMint,
                 fontSize = 15.sp,
                 fontWeight = FontWeight.Bold,
-                letterSpacing = 2.sp,
+                letterSpacing = 1.sp,
             )
-            Text("LINK / ADB 连接", color = OpsFaint, fontSize = 10.sp)
+            Text("ADB 向导 · 配对 → 连接 → 验证", color = OpsFaint, fontSize = 10.sp)
         }
         OpsBadge(text = phase.name, color = phaseColor(phase))
         IconButton(onClick = { onTab("settings") }) {
@@ -359,14 +408,12 @@ private fun OpsPlaybackPolicyCard(
 }
 
 @Composable
-private fun OpsStepTrack(phase: AdbPhase) {
-    val current = when (phase) {
-        AdbPhase.NOT_READY, AdbPhase.UNSUPPORTED -> 0
-        AdbPhase.DISCONNECTED -> 1
-        AdbPhase.ERROR -> 2
-        AdbPhase.PAIRED -> 2
-        AdbPhase.CONNECTED -> 3
-    }
+private fun OpsStepTrack(
+    phase: AdbPhase,
+    activeStep: Int,
+    onSelectStep: (Int) -> Unit,
+) {
+    val suggested = wizardStepFor(phase)
     val labels = listOf("准备", "配对", "连接", "验证")
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -376,32 +423,78 @@ private fun OpsStepTrack(phase: AdbPhase) {
     ) {
         Row(modifier = Modifier.padding(vertical = 12.dp, horizontal = 6.dp)) {
             labels.forEachIndexed { index, label ->
+                val reached = index <= suggested
+                val selected = index == activeStep
                 Column(
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable { onSelectStep(index) },
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    val done = index <= current
                     Surface(
                         shape = CircleShape,
-                        color = if (done) OpsMint else OpsPanel2,
-                        border = BorderStroke(1.dp, if (done) OpsMint else OpsLine),
+                        color = when {
+                            selected -> OpsMint
+                            reached -> OpsMint.copy(alpha = 0.35f)
+                            else -> OpsPanel2
+                        },
+                        border = BorderStroke(1.dp, if (selected || reached) OpsMint else OpsLine),
                         modifier = Modifier.size(26.dp),
                     ) {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             Text(
                                 "${index + 1}",
-                                color = if (done) OpsOnMint else OpsFaint,
+                                color = when {
+                                    selected -> OpsOnMint
+                                    reached -> OpsInk
+                                    else -> OpsFaint
+                                },
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
                             )
                         }
                     }
                     Spacer(Modifier.height(5.dp))
-                    Text(label, color = if (done) OpsInk else OpsFaint, fontSize = 10.sp)
+                    Text(
+                        label,
+                        color = if (selected) OpsInk else OpsFaint,
+                        fontSize = 10.sp,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                    )
                 }
             }
         }
     }
+}
+
+@Composable
+private fun OpsWizardNav(
+    canBack: Boolean,
+    canNext: Boolean,
+    nextLabel: String,
+    onBack: () -> Unit,
+    onNext: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (canBack) {
+            OpsGhostButton("上一步", Icons.AutoMirrored.Filled.ArrowBack, onClick = onBack)
+        }
+        Spacer(Modifier.weight(1f))
+        if (canNext) {
+            OpsSecondaryButton(text = nextLabel, onClick = onNext)
+        }
+    }
+}
+
+private fun wizardStepFor(phase: AdbPhase): Int = when (phase) {
+    AdbPhase.NOT_READY, AdbPhase.UNSUPPORTED -> 0
+    AdbPhase.DISCONNECTED -> 1
+    AdbPhase.ERROR, AdbPhase.PAIRED -> 2
+    AdbPhase.CONNECTED -> 3
 }
 
 // ---------------------------------------------------------------------------
@@ -549,7 +642,7 @@ private fun OpsAdvancedToggle(expanded: Boolean, onToggle: () -> Unit) {
                 modifier = Modifier.size(18.dp),
             )
             Spacer(Modifier.width(8.dp))
-            Text("高级 · raw shell 与审计", color = OpsInk, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            Text("高级 · 环境 / raw / 审计", color = OpsInk, fontSize = 12.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.weight(1f))
             OpsBadge("默认收起", OpsFaint)
         }

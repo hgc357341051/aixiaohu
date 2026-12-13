@@ -2,7 +2,7 @@ package com.aixiaohuadb.ui.theme
 
 import android.provider.Settings
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
@@ -10,12 +10,12 @@ import androidx.compose.ui.platform.LocalContext
 
 val LocalReduceMotion = compositionLocalOf { false }
 
-/** 应用强制使用 GAME OPS 深色主题；不再跟随系统浅色，避免两套视觉并存。 */
-private val OpsColors = darkColorScheme(
+/** App 浅色工具风（RUNTIME）；游戏内 HUD 保持独立深色，不走本 Theme。 */
+private val ToolColors = lightColorScheme(
     primary = Brand,
     onPrimary = OnBrand,
     primaryContainer = BrandSoft,
-    onPrimaryContainer = Brand,
+    onPrimaryContainer = BrandStrong,
     secondary = Violet,
     onSecondary = OnBrand,
     secondaryContainer = VioletBg,
@@ -45,7 +45,7 @@ fun VoiceCtlTheme(content: @Composable () -> Unit) {
         LocalReduceMotion provides reduceMotion,
     ) {
         MaterialTheme(
-            colorScheme = OpsColors,
+            colorScheme = ToolColors,
             typography = AppTypography,
             shapes = AppShapes,
             content = content,

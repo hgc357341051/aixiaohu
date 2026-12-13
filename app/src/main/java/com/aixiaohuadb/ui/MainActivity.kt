@@ -25,12 +25,11 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
 
-        // GAME OPS 强制深空底 #060A12（见 themes.xml / colors.xml），
-        // 因此系统栏图标必须恒为浅色。显式接管而不是依赖 SystemBarStyle 的参数语义，
-        // 避免不同 ROM / 系统深浅模式下出现白底深图标或图标不可见。
+        // App 浅色工具风（见 themes.xml / Color.kt）；系统栏用深色图标。
+        // HUD / OverlayHost 不走本 Activity Theme，保持游戏内深色半透明。
         WindowInsetsControllerCompat(window, window.decorView).apply {
-            isAppearanceLightStatusBars = false
-            isAppearanceLightNavigationBars = false
+            isAppearanceLightStatusBars = true
+            isAppearanceLightNavigationBars = true
         }
 
         val app = application as App

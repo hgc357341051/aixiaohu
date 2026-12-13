@@ -79,7 +79,7 @@ import com.aixiaohuadb.ui.theme.WarnBg
 import com.aixiaohuadb.ui.theme.WarnBd
 
 // ---------------------------------------------------------------------------
-// 语义色板：GAME OPS 暗色 token，供徽标 / 指标卡 / 区块卡统一取色
+// 语义色板：App 浅色工具 token，供徽标 / 指标卡 / 区块卡统一取色
 // ---------------------------------------------------------------------------
 enum class Tone { BRAND, OK, WARN, DANGER, INFO, NEUTRAL }
 

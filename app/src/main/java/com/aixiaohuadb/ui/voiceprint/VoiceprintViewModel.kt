@@ -32,15 +32,6 @@ class VoiceprintViewModel(private val container: AppContainer) : ViewModel() {
         _message.value = "已从训练集本人样本重新注册（${result.samples} 条，${result.message}）"
     }
 
-    fun selfTest() = viewModelScope.launch {
-        val hasTemplate = container.currentFactory.speakerVerifier().hasTemplate()
-        _message.value = if (!hasTemplate) {
-            "尚无本人声纹模板，无法自测，请先注册"
-        } else {
-            "自测需要真机真人标定样本，当前未接入标定流程，无法给出接受率与冒认率"
-        }
-    }
-
     fun deleteTemplate() {
         container.currentFactory.speakerVerifier().deleteTemplate()
         refresh()
