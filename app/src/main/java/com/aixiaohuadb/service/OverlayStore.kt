@@ -184,11 +184,19 @@ object OverlayStore {
 
     /** 由宏库/悬浮设置调用：立即停/起悬浮服务并落盘，重开后由服务重新渲染全部悬浮件。 */
     fun setOverlayEnabled(enabled: Boolean) {
+        // 先写本字段，再推 PinStore；PinStore.updatePrefs 在 master 变化时会 mirror 回来（幂等）。
+        mirrorOverlayEnabled(enabled)
+        runCatching { com.aixiaohuadb.overlay.OverlayPinStore.setMasterEnabled(enabled) }
+    }
+
+    /**
+     * 仅由 OverlayPinStore 在 masterEnabled 变更时调用：同步遗留 overlayEnabled 字段，
+     * 不再回写 PinStore，避免递归。
+     */
+    fun mirrorOverlayEnabled(enabled: Boolean) {
         if (_overlayEnabled.value == enabled) return
         _overlayEnabled.value = enabled
         schedulePersist()
-        // 总开关的唯一真相在 OverlayPinStore；AppContainer 的同步协程负责启停宿主服务。
-        runCatching { com.aixiaohuadb.overlay.OverlayPinStore.updatePrefs { it.copy(masterEnabled = enabled) } }
     }
 
     // ---------------- widgets ----------------
@@ -267,7 +275,8 @@ object OverlayStore {
 
     /**
      * 录制完成保存：分配 id、创建对应按钮（右缘堆叠），返回 macroId。
-     * [enabled] 由命名时的"创建后显示悬浮按钮"决定，只影响按钮可见性；
+     * [enabled] 由命名时的"创建后显示悬浮按钮"决定：写入 OverlayPinStore 的 Standalone/None，
+     * 并镜像遗留 OverlayWidget；live HUD 只读 PinStore。
      * 宏本身默认启用，总开关在宏列表单独控制。
      */
     fun saveMacro(name: String, steps: List<ExecStep>, enabled: Boolean = true): Long {
@@ -279,6 +288,7 @@ object OverlayStore {
             createdAt = System.currentTimeMillis(),
         )
         _macros.value = _macros.value + macro
+        // 遗留 widgets 仅作备份镜像；HUD 真源是 PinStore。
         mutateWidgets { current ->
             val fy = 0.28f + current.count { it.enabled } * 0.13f
             current + OverlayWidget(
@@ -291,6 +301,7 @@ object OverlayStore {
                 enabled = enabled,
             )
         }
+        applyShowOnOverlayPin(macroId, enabled)
         _pendingMacro.value = null
         schedulePersist()
         ensureServicesRunning()
@@ -320,7 +331,7 @@ object OverlayStore {
         schedulePersist()
     }
 
-    /** 导入到新宏：调用方已分配好唯一 id；同时创建对应悬浮按钮。 */
+    /** 导入到新宏：调用方已分配好唯一 id；同时创建对应悬浮 pin（及遗留 widget 镜像）。 */
     fun addImportedMacro(macro: MacroConfig) {
         val safe = macro.copy(
             name = OverlayCodec.sanitizeLabel(macro.name),
@@ -339,6 +350,7 @@ object OverlayStore {
                 enabled = safe.enabled,
             )
         }
+        applyShowOnOverlayPin(safe.macroId, safe.enabled)
     }
 
     /** 导入到已有宏：保留 id 与按钮位置，只替换名称、步骤和启用状态。 */
@@ -360,6 +372,12 @@ object OverlayStore {
         _macros.value = _macros.value.filterNot { it.macroId == macroId }
         _keyBindings.value = _keyBindings.value.prune(_macros.value.map { it.macroId }.toSet())
         mutateWidgets { current -> current.filterNot { it.id == "macro:$macroId" } }
+        runCatching {
+            com.aixiaohuadb.overlay.OverlayPinStore.removeByTarget(
+                com.aixiaohuadb.overlay.PinTarget.Macro,
+                macroId,
+            )
+        }
     }
 
     fun renameMacro(macroId: Long, name: String) {
@@ -386,15 +404,29 @@ object OverlayStore {
 
     // ---------------- 脚本备份 / 还原 ----------------
 
-    /** 导出当前全部悬浮配置；调用方负责编码与校验。 */
-    fun snapshotForBackup(): OverlayBackupSnapshot = OverlayBackupSnapshot(
-        widgets = _widgets.value,
-        ball = _ball.value,
-        macros = _macros.value,
-        keyBindings = _keyBindings.value,
-        controlMode = _controlMode.value,
-        overlayEnabled = _overlayEnabled.value,
-    )
+    /** 导出当前全部悬浮配置；调用方负责编码与校验。总开关以 PinStore 为准。 */
+    fun snapshotForBackup(): OverlayBackupSnapshot {
+        val pinSnap = runCatching {
+            com.aixiaohuadb.overlay.OverlayPinStore.snapshotForBackup()
+        }.getOrElse {
+            com.aixiaohuadb.overlay.OverlayPinBackupSnapshot(
+                pins = emptyList(),
+                combos = emptyList(),
+                prefs = com.aixiaohuadb.overlay.OverlayPrefs(masterEnabled = _overlayEnabled.value),
+            )
+        }
+        return OverlayBackupSnapshot(
+            widgets = _widgets.value,
+            ball = _ball.value,
+            macros = _macros.value,
+            keyBindings = _keyBindings.value,
+            controlMode = _controlMode.value,
+            overlayEnabled = pinSnap.prefs.masterEnabled,
+            pins = pinSnap.pins,
+            combos = pinSnap.combos,
+            pinPrefs = pinSnap.prefs,
+        )
+    }
 
     /** 导入前必须已完成整包校验；这里一次性替换内存状态，随后由调用方触发立即落盘。 */
     @Synchronized
@@ -407,6 +439,21 @@ object OverlayStore {
         _overlayEnabled.value = snapshot.overlayEnabled
         _pendingMacro.value = null
         notifyModeApplied(snapshot.controlMode)
+    }
+
+    /** 「创建后显示悬浮按钮」→ live PinStore；opt-out 保持 None。 */
+    private fun applyShowOnOverlayPin(macroId: Long, showOnOverlay: Boolean) {
+        runCatching {
+            com.aixiaohuadb.overlay.OverlayPinStore.setMode(
+                com.aixiaohuadb.overlay.PinTarget.Macro,
+                macroId,
+                if (showOnOverlay) {
+                    com.aixiaohuadb.overlay.PinMode.Standalone
+                } else {
+                    com.aixiaohuadb.overlay.PinMode.None
+                },
+            )
+        }
     }
 
     /** 等待防抖写入完成后立即落盘，供导入回执确认一致性。 */
