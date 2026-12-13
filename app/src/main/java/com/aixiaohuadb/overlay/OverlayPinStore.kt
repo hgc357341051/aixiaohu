@@ -5,8 +5,6 @@ import android.content.SharedPreferences
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import org.json.JSONArray
-import org.json.JSONObject
 
 /**
  * 悬浮窗唯一真源：按钮(pin) + 组合(combo) + 内置窗口开关。
@@ -35,9 +33,9 @@ object OverlayPinStore {
         if (store != null) return
         val sp = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         store = sp
-        runCatching { sp.getString(KEY_PINS, null)?.let(::decodePins)?.let { _pins.value = it } }
-        runCatching { sp.getString(KEY_COMBOS, null)?.let(::decodeCombos)?.let { _combos.value = it } }
-        runCatching { sp.getString(KEY_PREFS, null)?.let(::decodePrefs)?.let { _prefs.value = it } }
+        runCatching { sp.getString(KEY_PINS, null)?.let(OverlayPinCodec::decodePins)?.let { _pins.value = it } }
+        runCatching { sp.getString(KEY_COMBOS, null)?.let(OverlayPinCodec::decodeCombos)?.let { _combos.value = it } }
+        runCatching { sp.getString(KEY_PREFS, null)?.let(OverlayPinCodec::decodePrefs)?.let { _prefs.value = it } }
     }
 
     // ---------------- 查询 ----------------
@@ -213,10 +211,51 @@ object OverlayPinStore {
 
     // ---------------- 开关 ----------------
 
+    /**
+     * 总开关唯一写入口：更新 PinStore，并镜像到 OverlayStore.overlayEnabled，
+     * 避免管理页/通知隐藏与备份字段漂移。
+     */
+    @Synchronized
+    fun setMasterEnabled(enabled: Boolean) {
+        updatePrefs { it.copy(masterEnabled = enabled) }
+    }
+
     @Synchronized
     fun updatePrefs(transform: (OverlayPrefs) -> OverlayPrefs) {
-        _prefs.value = transform(_prefs.value)
-        store?.edit()?.putString(KEY_PREFS, encodePrefs(_prefs.value))?.apply()
+        val prev = _prefs.value
+        val next = transform(prev)
+        _prefs.value = next
+        store?.edit()?.putString(KEY_PREFS, OverlayPinCodec.encodePrefs(next))?.apply()
+        if (prev.masterEnabled != next.masterEnabled) {
+            // 镜像遗留字段，供备份/诊断读 OverlayStore.overlayEnabled 时一致。
+            runCatching {
+                com.aixiaohuadb.service.OverlayStore.mirrorOverlayEnabled(next.masterEnabled)
+            }
+        }
+    }
+
+    // ---------------- 备份 ----------------
+
+    /** 导出 live HUD 布局：pins / combos / prefs。 */
+    fun snapshotForBackup(): OverlayPinBackupSnapshot = OverlayPinBackupSnapshot(
+        pins = _pins.value,
+        combos = _combos.value,
+        prefs = _prefs.value,
+    )
+
+    /** 整包恢复 live HUD；导入后 host 观察 StateFlow 立即重绘。 */
+    @Synchronized
+    fun replaceFromBackup(snapshot: OverlayPinBackupSnapshot) {
+        commitPins(snapshot.pins)
+        commitCombos(snapshot.combos)
+        val prev = _prefs.value
+        _prefs.value = snapshot.prefs
+        store?.edit()?.putString(KEY_PREFS, OverlayPinCodec.encodePrefs(snapshot.prefs))?.apply()
+        if (prev.masterEnabled != snapshot.prefs.masterEnabled) {
+            runCatching {
+                com.aixiaohuadb.service.OverlayStore.mirrorOverlayEnabled(snapshot.prefs.masterEnabled)
+            }
+        }
     }
 
     // ---------------- 内部 ----------------
@@ -243,108 +282,18 @@ object OverlayPinStore {
 
     private fun commitPins(next: List<OverlayPin>) {
         _pins.value = next
-        store?.edit()?.putString(KEY_PINS, encodePins(next))?.apply()
+        store?.edit()?.putString(KEY_PINS, OverlayPinCodec.encodePins(next))?.apply()
     }
 
     private fun commitCombos(next: List<MacroCombo>) {
         _combos.value = next
-        store?.edit()?.putString(KEY_COMBOS, encodeCombos(next))?.apply()
-    }
-
-    private fun encodePins(list: List<OverlayPin>): String = JSONArray().also { arr ->
-        list.forEach { p ->
-            arr.put(
-                JSONObject()
-                    .put("id", p.id)
-                    .put("t", p.target.name)
-                    .put("tid", p.targetId)
-                    .put("pl", p.placement.name)
-                    .put("v", p.visible)
-                    .put("fx", p.fx.toDouble())
-                    .put("fy", p.fy.toDouble())
-                    .put("sz", p.sizeDp)
-                    .put("c", p.colorIdx)
-                    .put("lb", p.label)
-                    .put("o", p.order),
-            )
-        }
-    }.toString()
-
-    private fun decodePins(raw: String): List<OverlayPin> {
-        val arr = JSONArray(raw)
-        return (0 until arr.length()).mapNotNull { i ->
-            val o = arr.optJSONObject(i) ?: return@mapNotNull null
-            val target = runCatching { PinTarget.valueOf(o.getString("t")) }.getOrNull() ?: return@mapNotNull null
-            val placement = runCatching { PinPlacement.valueOf(o.optString("pl", "Rail")) }
-                .getOrDefault(PinPlacement.Rail)
-            val tid = o.optLong("tid", -1L)
-            if (tid < 0) return@mapNotNull null
-            OverlayPin(
-                id = OverlayPin.idFor(target, tid),
-                target = target,
-                targetId = tid,
-                placement = placement,
-                visible = o.optBoolean("v", true),
-                fx = o.optDouble("fx", 0.9).toFloat().coerceIn(0f, 1f),
-                fy = o.optDouble("fy", 0.4).toFloat().coerceIn(0f, 1f),
-                sizeDp = o.optInt("sz", OverlayPin.DEFAULT_SIZE_DP)
-                    .coerceIn(OverlayPin.MIN_SIZE_DP, OverlayPin.MAX_SIZE_DP),
-                colorIdx = o.optInt("c", 0).coerceIn(0, OverlayPin.COLOR_COUNT - 1),
-                label = o.optString("lb", ""),
-                order = o.optInt("o", i),
-            )
-        }.distinctBy { it.id }
-    }
-
-    private fun encodeCombos(list: List<MacroCombo>): String = JSONArray().also { arr ->
-        list.forEach { c ->
-            arr.put(
-                JSONObject()
-                    .put("id", c.id)
-                    .put("n", c.name)
-                    .put(
-                        "items",
-                        JSONArray().also { items ->
-                            c.items.forEach { items.put(JSONObject().put("m", it.macroId).put("g", it.gapMs)) }
-                        },
-                    ),
-            )
-        }
-    }.toString()
-
-    private fun decodeCombos(raw: String): List<MacroCombo> {
-        val arr = JSONArray(raw)
-        return (0 until arr.length()).mapNotNull { i ->
-            val o = arr.optJSONObject(i) ?: return@mapNotNull null
-            val itemsArr = o.optJSONArray("items") ?: JSONArray()
-            val items = (0 until itemsArr.length()).mapNotNull { j ->
-                val it = itemsArr.optJSONObject(j) ?: return@mapNotNull null
-                ComboItem(it.optLong("m", -1L), it.optLong("g", 300L).coerceIn(0L, MacroCombo.MAX_GAP_MS))
-            }.filter { it.macroId >= 0 }
-            MacroCombo(o.optLong("id", -1L), o.optString("n", "组合"), items)
-        }.filter { it.id >= 0 }
-    }
-
-    private fun encodePrefs(p: OverlayPrefs): String = JSONObject()
-        .put("master", p.masterEnabled)
-        .put("orb", p.orbVisible)
-        .put("rec", p.recordChipVisible)
-        .put("voice", p.voiceChipVisible)
-        .put("ofx", p.orbFx.toDouble())
-        .put("ofy", p.orbFy.toDouble())
-        .put("mig", p.migratedLegacy)
-        .toString()
-
-    private fun decodePrefs(raw: String): OverlayPrefs {
-        val o = JSONObject(raw)
-        return OverlayPrefs(
-            masterEnabled = o.optBoolean("master", true),
-            orbVisible = o.optBoolean("orb", true),
-            recordChipVisible = o.optBoolean("rec", true),
-            voiceChipVisible = o.optBoolean("voice", true),
-            orbFx = o.optDouble("ofx", 0.96).toFloat().coerceIn(0f, 1f),
-            orbFy = o.optDouble("ofy", 0.55).toFloat().coerceIn(0f, 1f),
-            migratedLegacy = o.optBoolean("mig", false),
-        )
+        store?.edit()?.putString(KEY_COMBOS, OverlayPinCodec.encodeCombos(next))?.apply()
     }
 }
+
+/** 备份用的 PinStore 快照；与 live HUD 真源字段一一对应。 */
+data class OverlayPinBackupSnapshot(
+    val pins: List<OverlayPin>,
+    val combos: List<MacroCombo>,
+    val prefs: OverlayPrefs,
+)

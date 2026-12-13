@@ -100,7 +100,7 @@ class OverlayHostService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         startAsForeground()
         when (intent?.action) {
-            ACTION_HIDE -> OverlayPinStore.updatePrefs { it.copy(masterEnabled = false) }
+            ACTION_HIDE -> OverlayPinStore.setMasterEnabled(false)
             ACTION_STOP_RUN -> container.runDispatcher.stopAll()
         }
         if (!observing) {
