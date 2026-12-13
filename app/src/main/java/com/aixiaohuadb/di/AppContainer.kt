@@ -123,6 +123,10 @@ class AppContainer(private val context: Context) {
     )
     val voskModelStatus: StateFlow<VoskModelStatus> = _voskModelStatus.asStateFlow()
 
+    /** 开听/一直听被硬阻断时的用户可见原因；成功武装后清空。 */
+    private val _listenBlockReason = MutableStateFlow<String?>(null)
+    val listenBlockReason: StateFlow<String?> = _listenBlockReason.asStateFlow()
+
     private val _metrics = MutableStateFlow(VoiceMetrics())
     val metrics: StateFlow<VoiceMetrics> = _metrics.asStateFlow()
 
@@ -339,7 +343,7 @@ class AppContainer(private val context: Context) {
         voiceCoordinator = VoiceCoordinator(
             applicationScope = scope,
             machine = voiceSessionMachine,
-            onExecuteMacro = { macroId, _ -> executeMacro(macroId) },
+            onExecuteMacro = { macroId, _ -> executeMacro(macroId).success },
             onLoadAsr = {
                 withContext(Dispatchers.Default) {
                     loadAsrIfNeeded()
@@ -429,6 +433,17 @@ class AppContainer(private val context: Context) {
         asrBackend = asrBackend,
         aliasStore = scriptAliasStore,
         onRecognitionEvent = { dim, name -> telemetry.event(dim, name) },
+        onMacroHit = { macroId, phrase ->
+            when (voiceSessionMachine.state.value) {
+                VoiceSessionState.ListeningWindow,
+                VoiceSessionState.Continuous,
+                -> {
+                    voiceCoordinator.onMacroHit(macroId, phrase)
+                    true
+                }
+                else -> false
+            }
+        },
     )
 
     private val modelOwner = object : VoiceModelOwner {
@@ -588,16 +603,59 @@ class AppContainer(private val context: Context) {
         context.startActivity(intent)
     }
 
+    /**
+     * 首页/磁贴「开听」：会话机 ListeningWindow + 识别机 CMD_WINDOW。
+     * 未装 Vosk 时硬阻断（不静默走 Demo 分类头）。
+     */
     fun openListenSession() {
-        scope.launch { ensureVoiceSessionReady(); voiceCoordinator.openListen() }
+        scope.launch {
+            if (!ensureProductAsrReady()) return@launch
+            ensureVoiceSessionReady()
+            armRecognitionListenWindow()
+            voiceCoordinator.openListen()
+        }
     }
 
+    /**
+     * 首页「一直听」：会话机 Continuous + 识别机 CONTINUOUS_LISTEN。
+     * 未装 Vosk 时硬阻断。
+     */
     fun enableContinuousSession() {
-        scope.launch { ensureVoiceSessionReady(); voiceCoordinator.enableContinuous() }
+        scope.launch {
+            if (!ensureProductAsrReady()) return@launch
+            ensureVoiceSessionReady()
+            stateMachine.send(VoiceEvent.ContinuousListeningEnabled)
+            voiceCoordinator.enableContinuous()
+        }
     }
 
     fun exitVoiceSession() {
-        scope.launch { voiceCoordinator.exitVoice() }
+        scope.launch {
+            if (stateMachine.isContinuousListening()) {
+                stateMachine.send(VoiceEvent.ContinuousListeningDisabled)
+            }
+            voiceCoordinator.exitVoice()
+        }
+    }
+
+    /**
+     * 产品听窗要求：识别源为 Vosk 且模型已安装。
+     * 缺失时写 telemetry，由首页 CTA 引导下载；不回退 Demo。
+     */
+    private fun ensureProductAsrReady(): Boolean {
+        refreshVoskModelStatus()
+        if (config.recognition.source != RecognitionSource.VOSK) {
+            telemetry.event("asr", "listen_blocked_source_not_vosk")
+            _listenBlockReason.value = "产品听窗仅支持 Vosk；请在设置中选择 Vosk"
+            return false
+        }
+        if (!_voskModelStatus.value.installed) {
+            telemetry.event("asr", "listen_blocked_model_missing")
+            _listenBlockReason.value = "请先下载并安装 Vosk 模型后再开听"
+            return false
+        }
+        _listenBlockReason.value = null
+        return true
     }
 
     private suspend fun ensureVoiceSessionReady() {
@@ -607,6 +665,18 @@ class AppContainer(private val context: Context) {
         if (voiceSessionMachine.state.value == VoiceSessionState.Off) {
             voiceCoordinator.enterReady()
         }
+    }
+
+    /** 跳过 Demo 唤醒门，直接把识别机武装到指令窗（持续听开启时忽略）。 */
+    private fun armRecognitionListenWindow() {
+        if (voiceLifecycle.state.value != VoiceLifecycleState.RUNNING &&
+            voiceLifecycle.state.value != VoiceLifecycleState.PAUSED
+        ) {
+            return
+        }
+        if (stateMachine.isContinuousListening()) return
+        // WakeVerified 打开 CMD_WINDOW；产品路径不依赖不可达 Demo τFine。
+        stateMachine.send(VoiceEvent.WakeVerified(1f))
     }
 
     /**

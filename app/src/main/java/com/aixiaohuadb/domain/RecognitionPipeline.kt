@@ -51,6 +51,11 @@ class RecognitionPipeline(
     private val asrBackend: AsrBackend? = null,
     private val aliasStore: ScriptAliasStore? = null,
     private val onRecognitionEvent: (String, String) -> Unit = { _, _ -> Unit },
+    /**
+     * 产品面：ASR/分类命中已绑定宏时回调。返回 true 表示会话机已接手执行
+     *（Listening/Continuous → MacroHit）；false 时回退旧机 [VoiceEvent.CommandDetected]。
+     */
+    private val onMacroHit: suspend (macroId: Long, phrase: String) -> Boolean = { _, _ -> false },
 ) : VoicePipeline {
     private val wakeWindow = FeatureWindow(400)
     private val cmdWindow = FeatureWindow(1280)
@@ -146,8 +151,29 @@ class RecognitionPipeline(
         if (!asrStreaming && frameCounter % strideFrames.toLong() != 0L) return@withContext
 
         when (state) {
-            VoiceState.IDLE, VoiceState.LISTEN -> evaluateWake(config, verifyOnly = false)
-            VoiceState.VERIFY -> evaluateWake(config, verifyOnly = true)
+            VoiceState.IDLE, VoiceState.LISTEN -> {
+                // 产品 Vosk 路径不依赖 Demo/TFLite 唤醒门（伪分永远达不到 τFine）；
+                // 听窗由首页「开听/一直听」武装 CMD_WINDOW / CONTINUOUS_LISTEN。
+                if (config.recognition.source == RecognitionSource.VOSK) {
+                    onMetrics(
+                        VoiceMetrics(
+                            lastUpdateMs = now,
+                            audioCapturing = audioCapture.isCapturing,
+                            recognitionSource = RecognitionSource.VOSK,
+                        ),
+                    )
+                } else {
+                    evaluateWake(config, verifyOnly = false)
+                }
+            }
+            VoiceState.VERIFY -> {
+                if (config.recognition.source == RecognitionSource.VOSK) {
+                    // 不应进入 VERIFY；若残留则退回 LISTEN，避免卡在不可达 Demo 细检。
+                    wakeHits = 0
+                } else {
+                    evaluateWake(config, verifyOnly = true)
+                }
+            }
             VoiceState.CMD_WINDOW, VoiceState.CONTINUOUS_LISTEN -> {
                 // 用去噪后的 PCM 做能量统计与 ASR 输入，环境音/游戏音已在 FrontEnd 被抑制。
                 updateCmdAudioPeak(processed)
@@ -239,7 +265,7 @@ class RecognitionPipeline(
             speakerRejected -> sendRejected(now)
             outcome.control != ControlWord.C0_NONE ->
                 stateMachine.send(VoiceEvent.ControlDetected(outcome.control, outcome.controlScore))
-            commandHit != null -> stateMachine.send(VoiceEvent.CommandDetected(commandHit, commandHit.score))
+            commandHit != null -> dispatchMacroHit(commandHit, commandHit.score)
             else -> sendRejected(now)
         }
 
@@ -301,7 +327,7 @@ class RecognitionPipeline(
                     }
                     commandHit != null -> {
                         onRecognitionEvent("asr", "macro_hit")
-                        stateMachine.send(VoiceEvent.CommandDetected(commandHit, commandHit.score))
+                        dispatchMacroHit(commandHit, commandHit.score)
                     }
                     else -> {
                         onRecognitionEvent("asr", "unknown")
@@ -355,6 +381,25 @@ class RecognitionPipeline(
             ?.map { RecognitionPhrase(it.slot, it.phrase, AliasOrigin.USER) }
             ?.let(phrases::addAll)
         return RecognitionContext(CommandGrammar.build(phrases), phrases)
+    }
+
+    /**
+     * 优先交给 VoiceSessionMachine（MacroHit → Executing → executeMacro）；
+     * 会话未在听窗时回退旧机 CommandDetected，避免调试/遗留路径完全失联。
+     */
+    private suspend fun dispatchMacroHit(
+        command: com.aixiaohuadb.inference.api.CommandResult,
+        score: Float,
+    ) {
+        val binding = bindingStore?.bindingFor(command)
+        if (binding != null) {
+            val accepted = onMacroHit(binding.macroId, binding.phrase)
+            if (accepted) {
+                onRecognitionEvent("session", "macro_hit_${binding.macroId}")
+                return
+            }
+        }
+        stateMachine.send(VoiceEvent.CommandDetected(command, score))
     }
 
     private fun sendRejected(now: Long) {

@@ -40,8 +40,12 @@ fun HomeReadyScreen(
     val modelStatus by container.voskModelStatus.collectAsState()
     val voiceSession by container.voiceSessionMachine.state.collectAsState()
     val privileged by container.privilegedInput.isAvailable.collectAsState()
+    val listenBlock by container.listenBlockReason.collectAsState()
+    val appConfig by container.settingsStore.configFlow.collectAsState(initial = container.config)
 
     val checks = readinessChecks(context, modelStatus, privileged)
+    val asrReady = modelStatus.installed &&
+        appConfig.recognition.source == com.aixiaohuadb.config.RecognitionSource.VOSK
 
     ScreenFrame(
         title = "首页",
@@ -61,10 +65,33 @@ fun HomeReadyScreen(
                 style = MaterialTheme.typography.labelMedium,
                 color = Muted,
             )
+            if (!asrReady) {
+                Spacer(Modifier.height(Spacing.sm))
+                Text(
+                    listenBlock
+                        ?: if (!modelStatus.installed) {
+                            "未安装 Vosk 模型，无法开听。请先下载模型。"
+                        } else {
+                            "产品听窗需要 Vosk 识别源。"
+                        },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Warn,
+                )
+                Spacer(Modifier.height(Spacing.xs))
+                PrimaryButton(text = "去设置下载 ASR 模型", onClick = { onTab("settings") })
+            }
             Spacer(Modifier.height(Spacing.sm))
-            PrimaryButton(text = "开听", onClick = onOpenListen)
+            PrimaryButton(
+                text = "开听",
+                onClick = onOpenListen,
+                enabled = asrReady,
+            )
             Spacer(Modifier.height(Spacing.xs))
-            QuietButton(text = "一直听", onClick = onEnableContinuous)
+            QuietButton(
+                text = "一直听",
+                onClick = onEnableContinuous,
+                enabled = asrReady,
+            )
             Spacer(Modifier.height(Spacing.xs))
             QuietButton(text = "暂停", onClick = onPause)
             Spacer(Modifier.height(Spacing.xs))

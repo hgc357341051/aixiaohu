@@ -185,10 +185,10 @@ fun SettingsScreen(
         SectionCard(icon = Icons.Filled.Mic, title = "零训练指令识别（Vosk）") {
             SubLabel(
                 "识别引擎",
-                "Vosk 使用本地 Grammar 匹配用户绑定短语；未安装模型时自动回退分类头。",
+                "产品默认 Vosk（本地 Grammar 匹配绑定短语）。分类头仅调试；未装模型时开听硬阻断，不回退 Demo。",
             )
             Segment(
-                options = listOf("分类头", "Vosk"),
+                options = listOf("分类头(调试)", "Vosk"),
                 selectedIndex = config.recognition.source.ordinal,
                 onSelect = { vm.setRecognitionSource(RecognitionSource.entries[it]) },
             )
