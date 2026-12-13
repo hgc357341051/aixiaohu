@@ -21,7 +21,10 @@ data class AsrConfig(
 )
 
 data class RecognitionConfig(
-    /** 默认仍走原分类头，避免未安装 Vosk 模型时改变既有行为。 */
-    val source: RecognitionSource = RecognitionSource.CLASSIFIER,
+    /**
+     * 产品默认 Vosk Grammar ASR。分类头（Demo/TFLite）仅 debug；
+     * 未安装模型时由开听入口硬阻断并引导下载，不再静默回退分类头。
+     */
+    val source: RecognitionSource = RecognitionSource.VOSK,
     val asr: AsrConfig = AsrConfig(),
 )

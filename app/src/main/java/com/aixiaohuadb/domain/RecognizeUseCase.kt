@@ -27,7 +27,7 @@ class RecognizeUseCase(
         val similarity: Float,
         val speakerOk: Boolean,
         val speakerEnabled: Boolean,
-        val source: RecognitionSource = RecognitionSource.CLASSIFIER,
+        val source: RecognitionSource = RecognitionSource.VOSK,
         val asrScore: Float = 0f,
     )
 

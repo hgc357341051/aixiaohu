@@ -56,12 +56,17 @@
 
 ## 语音（VoiceRuntime）
 
-- 过渡引擎：Vosk small-cn（收编为 `AsrEngine` 实现）。
+- 过渡引擎：Vosk small-cn（收编为 `AsrEngine` 实现）；**默认识别源 Vosk**，未装模型时「开听/一直听」硬阻断并引导下载。
 - 下一代候选：Sherpa-ONNX Zipformer 中文流式（端侧）。
-- 淘汰对 TFLite 23 维分类头 / 槽位绑定的产品依赖。
+- 淘汰对 TFLite 23 维分类头 / 槽位绑定的产品依赖；Demo/分类头仅 debug。
 - **禁止**因语音态变化强制 `navigate` 回首页。
 - 状态可见性：语音启动后出现常驻通知（状态栏图标）与游戏内语音状态条，下拉快捷开关里有「小胡语音」磁贴；
   **退出语音**（会话 Off）会同步关闭生命周期，通知 / 状态条 / 磁贴立即消失。
+- 产品面：`VoiceSessionMachine`（Off / ListenWindow / Continuous / Executing / Paused）。
+  ASR 命中经 `VoiceCoordinator.onMacroHit` → Executing → `executeMacro` → ExecFinished。
+- **过渡双栈（未删干净）**：音频帧仍由 `RecognitionPipeline` + `VoiceStateMachine`
+  （`CMD_WINDOW` / `CONTINUOUS_LISTEN`）消费；首页 CTA 同时武装会话机与识别机。
+  产品路径跳过 Demo 唤醒门（伪分达不到 τFine）。后续收敛为单一 VoiceRuntime 后删除旧机。
 
 ## ADB / 回放
 

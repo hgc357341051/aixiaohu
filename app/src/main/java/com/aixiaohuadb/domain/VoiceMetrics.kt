@@ -16,7 +16,7 @@ data class VoiceMetrics(
     val audioCapturing: Boolean = false,
     val modelVersion: String = "demo-1.0.0",
     val adbConnected: Boolean = false,
-    val recognitionSource: RecognitionSource = RecognitionSource.CLASSIFIER,
+    val recognitionSource: RecognitionSource = RecognitionSource.VOSK,
     val asrScore: Float = 0f,
 )
 

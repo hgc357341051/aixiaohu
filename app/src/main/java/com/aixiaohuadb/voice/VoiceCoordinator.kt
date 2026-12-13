@@ -12,7 +12,8 @@ import kotlinx.coroutines.launch
 class VoiceCoordinator(
     private val applicationScope: CoroutineScope,
     private val machine: VoiceSessionMachine,
-    private val onExecuteMacro: suspend (Long, String) -> Unit,
+    /** 返回 true 表示宏执行成功，驱动 ExecFinished；失败则 ExecFailed。 */
+    private val onExecuteMacro: suspend (Long, String) -> Boolean,
     private val onLoadAsr: suspend () -> Result<Unit>,
     private val onUnloadAsr: () -> Unit,
     private val onStartCapture: () -> Unit,
@@ -27,8 +28,19 @@ class VoiceCoordinator(
         effectsJob = applicationScope.launch {
             machine.effects.collect { effect ->
                 when (effect) {
-                    is VoiceSideEffect.ExecuteMacro ->
-                        onExecuteMacro(effect.macroId, effect.phrase)
+                    is VoiceSideEffect.ExecuteMacro -> {
+                        val ok = runCatching {
+                            onExecuteMacro(effect.macroId, effect.phrase)
+                        }.getOrDefault(false)
+                        // 另起协程回写状态，避免 SharedFlow 同步投递时与 send 持锁重入死锁。
+                        launch {
+                            if (ok) {
+                                machine.send(VoiceSessionEvent.ExecFinished)
+                            } else {
+                                machine.send(VoiceSessionEvent.ExecFailed("执行失败"))
+                            }
+                        }
+                    }
                     VoiceSideEffect.LoadAsr -> onLoadAsr()
                     VoiceSideEffect.UnloadAsr -> onUnloadAsr()
                     VoiceSideEffect.StartCapture -> onStartCapture()
