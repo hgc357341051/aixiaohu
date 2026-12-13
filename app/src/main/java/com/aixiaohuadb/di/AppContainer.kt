@@ -199,7 +199,10 @@ class AppContainer(private val context: Context) {
         { config.exec.reconnectMax },
     )
 
-    val voiceSessionMachine = VoiceSessionMachine(scope)
+    val voiceSessionMachine = VoiceSessionMachine(
+        scope = scope,
+        listenWindowMs = { (config.decode.cmdWindowS * 1000f).toLong().coerceAtLeast(0L) },
+    )
     val intentLexicon = IntentLexicon()
 
     val voskAsrEngine = VoskAsrEngine(
@@ -347,6 +350,32 @@ class AppContainer(private val context: Context) {
                 VoiceSessionState.Continuous,
                 -> {
                     voiceCoordinator.onMacroHit(macroId, phrase)
+                    true
+                }
+                else -> false
+            }
+        },
+        // 产品听窗由会话机驱动；仅会话 Idle 时回退遗留机（CLASSIFIER 唤醒 / debug）。
+        listenMode = {
+            com.aixiaohuadb.voice.effectiveRecognitionListenMode(
+                session = voiceSessionMachine.state.value,
+                legacy = stateMachine.currentState(),
+            )
+        },
+        onControlWord = { word ->
+            when (word) {
+                com.aixiaohuadb.inference.api.ControlWord.C3_PAUSE -> {
+                    voiceCoordinator.pause()
+                    true
+                }
+                com.aixiaohuadb.inference.api.ControlWord.C4_RESUME -> {
+                    voiceCoordinator.resume()
+                    true
+                }
+                com.aixiaohuadb.inference.api.ControlWord.C1_EXIT_WAKE,
+                com.aixiaohuadb.inference.api.ControlWord.C2_EXIT_RECOG,
+                -> {
+                    voiceCoordinator.exitVoice()
                     true
                 }
                 else -> false
@@ -512,36 +541,32 @@ class AppContainer(private val context: Context) {
     }
 
     /**
-     * 首页/磁贴「开听」：会话机 ListeningWindow + 识别机 CMD_WINDOW。
+     * 首页/磁贴「开听」：只推进 VoiceSessionMachine → ListeningWindow。
+     * RecognitionPipeline 经 listenMode 武装 ASR；不再双写遗留 VoiceStateMachine。
      * 未装 Vosk 时硬阻断（不静默走 Demo 分类头）。
      */
     fun openListenSession() {
         scope.launch {
             if (!ensureProductAsrReady()) return@launch
             ensureVoiceSessionReady()
-            armRecognitionListenWindow()
             voiceCoordinator.openListen()
         }
     }
 
     /**
-     * 首页「一直听」：会话机 Continuous + 识别机 CONTINUOUS_LISTEN。
+     * 首页「一直听」：只推进 VoiceSessionMachine → Continuous。
      * 未装 Vosk 时硬阻断。
      */
     fun enableContinuousSession() {
         scope.launch {
             if (!ensureProductAsrReady()) return@launch
             ensureVoiceSessionReady()
-            stateMachine.send(VoiceEvent.ContinuousListeningEnabled)
             voiceCoordinator.enableContinuous()
         }
     }
 
     fun exitVoiceSession() {
         scope.launch {
-            if (stateMachine.isContinuousListening()) {
-                stateMachine.send(VoiceEvent.ContinuousListeningDisabled)
-            }
             voiceCoordinator.exitVoice()
         }
     }
@@ -573,18 +598,6 @@ class AppContainer(private val context: Context) {
         if (voiceSessionMachine.state.value == VoiceSessionState.Off) {
             voiceCoordinator.enterReady()
         }
-    }
-
-    /** 跳过 Demo 唤醒门，直接把识别机武装到指令窗（持续听开启时忽略）。 */
-    private fun armRecognitionListenWindow() {
-        if (voiceLifecycle.state.value != VoiceLifecycleState.RUNNING &&
-            voiceLifecycle.state.value != VoiceLifecycleState.PAUSED
-        ) {
-            return
-        }
-        if (stateMachine.isContinuousListening()) return
-        // WakeVerified 打开 CMD_WINDOW；产品路径不依赖不可达 Demo τFine。
-        stateMachine.send(VoiceEvent.WakeVerified(1f))
     }
 
     /**

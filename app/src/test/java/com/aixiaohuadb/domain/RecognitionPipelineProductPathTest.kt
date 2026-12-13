@@ -3,6 +3,7 @@ package com.aixiaohuadb.domain
 import com.aixiaohuadb.config.AppConfig
 import com.aixiaohuadb.config.RecognitionConfig
 import com.aixiaohuadb.config.RecognitionSource
+import com.aixiaohuadb.voice.toRecognitionListenMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Test
@@ -30,5 +31,21 @@ class RecognitionPipelineProductPathTest {
         assert(demoFineCeiling < tauFine) {
             "Demo fine ceiling must stay unreachable vs tauFine so product skips wake gate"
         }
+    }
+
+    @Test
+    fun `product listen arms from session not legacy dual-write`() {
+        // 契约：开听/一直听只推进 VoiceSessionMachine；pipeline 读 RecognitionListenMode。
+        // 会话 ListeningWindow/Continuous 即武装；无需 WakeVerified / ContinuousListeningEnabled。
+        assertEquals(
+            com.aixiaohuadb.voice.RecognitionListenMode.Window,
+            com.aixiaohuadb.voice.session.VoiceSessionState.ListeningWindow
+                .toRecognitionListenMode(),
+        )
+        assertEquals(
+            com.aixiaohuadb.voice.RecognitionListenMode.Continuous,
+            com.aixiaohuadb.voice.session.VoiceSessionState.Continuous
+                .toRecognitionListenMode(),
+        )
     }
 }

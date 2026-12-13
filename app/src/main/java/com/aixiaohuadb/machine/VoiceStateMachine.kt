@@ -62,7 +62,21 @@ sealed class SideEffect {
 }
 
 /**
- * §7 统一状态机。
+ * **QUARANTINED / 非产品面。**
+ *
+ * 产品听窗、一直听、MacroHit→执行 由
+ * [com.aixiaohuadb.voice.session.VoiceSessionMachine] + [com.aixiaohuadb.voice.VoiceCoordinator]
+ * 驱动；[com.aixiaohuadb.domain.RecognitionPipeline] 的 ASR 武装读会话听窗模式，
+ * 不再依赖本机 `CMD_WINDOW` / `CONTINUOUS_LISTEN` 作为产品路径。
+ *
+ * 仍保留的原因（债务，见 docs/RUNTIME.md）：
+ * - [com.aixiaohuadb.voice.VoiceLifecycleController] 的 enterVoiceMode / 控制词落地
+ * - CLASSIFIER / debug 唤醒 → 指令窗（会话 Idle 时的 legacy OR）
+ * - [ControlActionHandler] 消费 SideEffect.Execute 的槽位回退路径
+ * - AppViewModel / 通知调试注入
+ *
+ * 禁止：首页「开听/一直听」再对本机双写 WakeVerified / ContinuousListeningEnabled。
+ *
  * 不变式：MANUAL_SILENT 下除 ManualResume / ExitGame 外忽略一切事件；
  * C1 执行时先 emit UnloadModels + StopCapture，再进入 MANUAL_SILENT。
  */
